@@ -1,0 +1,101 @@
+name: Easy Live Pad 2.4.1
+on:
+  push:
+    paths: ['.github/workflows/pad241.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Source
+        run: |
+          python3 - <<'PY'
+          import base64,lzma,json,pathlib,hashlib
+          p=pathlib.Path('source24');p.mkdir()
+          payload=pathlib.Path('pad24-a.txt').read_text().strip()+pathlib.Path('pad24-b.txt').read_text().strip()
+          assert hashlib.sha256(payload.encode()).hexdigest()=='ecfbd0db185186e290fdad92e658cfd61d14504eccebf13d1bdad7a2d409ebdc'
+          for name,source in json.loads(lzma.decompress(base64.b64decode(payload))).items():
+              (p/name).write_text(source)
+          q=p/'Pad24.java';s=q.read_text()
+          s=s.replace('relay=new Relay(c);','relay=new Relay(c);diag();')
+          s=s.replace('btn(top,"刷新",()->reload());','btn(top,"刷新",()->reload());btn(top,"诊断",()->report());')
+          s=s.replace('c.startForegroundService(i);','if(!relay.running)c.startForegroundService(i);')
+          s=s.replace('Easy Live Pad 2.4','Easy Live Pad 2.4.1')
+          s=s.replace(' public void close(){',r''' void diag(){Context app=c.getApplicationContext();Thread.UncaughtExceptionHandler old=Thread.getDefaultUncaughtExceptionHandler();Thread.setDefaultUncaughtExceptionHandler((t,e)->{try{app.getSharedPreferences("diag",0).edit().putString("crash",e.getClass().getName()+"\n"+java.util.Arrays.toString(e.getStackTrace())).commit();}catch(Throwable ignored){}if(old!=null)old.uncaughtException(t,e);});}
+           void report(){SharedPreferences d=c.getSharedPreferences("diag",0);String s=d.getString("crash","无 Java 崩溃记录")+"\nFFmpeg: "+d.getString("engine","暂无结束记录")+"\n"+relay.state;if(Build.VERSION.SDK_INT>=30)try{for(ApplicationExitInfo i:c.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null,0,3))s+="\n系统退出原因="+i.getReason()+" / status="+i.getStatus();}catch(Exception ignored){}new AlertDialog.Builder(c).setTitle("本机诊断").setMessage(s).setPositiveButton("关闭",null).show();}
+           public void close(){''')
+          q.write_text(s)
+          import re
+          q=p/'Relay.java';s=re.sub(r'\bProcess\b','java.lang.Process',q.read_text())
+          s=s.replace('while((s=br.readLine())!=null){','while((s=br.readLine())!=null){String l=s.toLowerCase(java.util.Locale.ROOT);for(String e:new String[]{"address already in use","connection refused","timed out","permission denied","invalid data","error"})if(l.contains(e))c.getSharedPreferences("diag",0).edit().putString("engine",e).apply();')
+          s=s.replace('run.waitFor();','int code=run.waitFor();if(p==run){SharedPreferences d=c.getSharedPreferences("diag",0);d.edit().putString("engine",d.getString("engine","")+" / exit="+code).commit();}')
+          q.write_text(s)
+          q=p/'patch.py';q.write_text(q.read_text().replace('easylivepad24','easylivepad241').replace('2.4-dev','2.4.1-diag').replace('Easy Live Pad 2.4','Easy Live Pad 2.4.1'))
+          PY
+          git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
+          cd upstream
+          python3 ../source24/patch.py
+      - name: SDK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$S" ]; then S="$(command -v sdkmanager)"; fi
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: Engine
+        run: |
+          set -euo pipefail
+          P="$PWD/native-prefix"
+          T="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$T/aarch64-linux-android29-clang" AR="$T/llvm-ar" RANLIB="$T/llvm-ranlib" STRIP="$T/llvm-strip"
+          git init x264
+          git -C x264 fetch --depth 1 https://github.com/mirror/x264.git 31e19f92f00c7003fa115047ce50978bc98c3a0d
+          git -C x264 checkout FETCH_HEAD
+          cd x264
+          ./configure --prefix="$P" --host=aarch64-linux-android --enable-static --enable-pic --disable-cli --disable-opencl
+          make -j2
+          make install
+          cd ..
+          git clone --depth 1 --branch n7.1.5 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
+          cd ffmpeg-src
+          PKG_CONFIG_LIBDIR="$P/lib/pkgconfig" ./configure --prefix="$P" --target-os=android --arch=aarch64 --enable-cross-compile --cc="$CC" --ar="$AR" --ranlib="$RANLIB" --strip="$STRIP" --enable-gpl --enable-libx264 --enable-zlib --enable-pic --enable-static --disable-shared --disable-autodetect --disable-ffplay --disable-ffprobe --disable-doc --disable-debug --pkg-config-flags=--static --extra-cflags="-I$P/include" --extra-ldflags="-L$P/lib -Wl,-z,max-page-size=16384"
+          make -j2 ffmpeg
+          cd ..
+          D=upstream/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$D"
+          cp ffmpeg-src/ffmpeg "$D/libeasyffmpeg.so"
+          mkdir -p upstream/app/src/main/assets/licenses
+          cp ffmpeg-src/COPYING.GPLv2 upstream/app/src/main/assets/licenses/ffmpeg.txt
+          cp x264/COPYING upstream/app/src/main/assets/licenses/x264.txt
+          cp upstream/LICENSE* upstream/app/src/main/assets/licenses/
+      - working-directory: upstream
+        run: bash gradlew assembleDebug --no-daemon
+      - run: |
+          mkdir -p out
+          cp upstream/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Pad-2.4.1.apk
+          unzip -l out/EasyLive-Pad-2.4.1.apk | grep libeasyffmpeg.so
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Pad-2.4.1.apk
+          mkdir -p corresponding/{osmosis,ffmpeg,x264} source-out
+          git -C upstream archive HEAD | tar -xf - -C corresponding/osmosis
+          git -C ffmpeg-src archive HEAD | tar -xf - -C corresponding/ffmpeg
+          git -C x264 archive HEAD | tar -xf - -C corresponding/x264
+          cp -r source24 corresponding/
+          cp .github/workflows/pad241.yml pad24-{a,b}.txt corresponding/
+          tar -czf source-out/EasyLive-Pad-2.4.1-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.4.1
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.4.1-source
+          path: source-out/
+          if-no-files-found: error
