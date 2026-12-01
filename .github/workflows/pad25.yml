@@ -1,0 +1,47 @@
+name: Easy Live Pad 2.5
+on:
+  push:
+    paths: ['.github/workflows/pad25.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare and compile 2.5
+        run: |
+          python3 - <<'PY25'
+          import base64,lzma,subprocess,re,textwrap,pathlib
+          p=pathlib.Path('.github/workflows/pad24.yml')
+          assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='2a5e9851e3625542ead6480297fce4698ff15bb5'
+          w=p.read_text()
+          def step(name):
+              part=w.split('      - name: '+name+'\n',1)[1].split('\n      - ',1)[0]
+              return textwrap.dedent(part.split('        run: |\n',1)[1])
+          def run(s):subprocess.run(['bash','-e','-c',s],check=True)
+          pathlib.Path('upgrade25.py').write_bytes(lzma.decompress(base64.b64decode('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')))
+          s=step('Fetch and prepare source').replace('git clone --depth 1','python3 upgrade25.py source24\ngit clone --depth 1',1)
+          run(s)
+          run(step('Install Android SDK and NDK'))
+          run(step('Build ARM64 video engine'))
+          run('cd upstream && bash gradlew assembleDebug --no-daemon')
+          s=step('Collect APK and corresponding source').replace('EasyLive-Pad-2.4','EasyLive-Pad-2.5').replace('cp .github/workflows/pad24.yml corresponding/','cp .github/workflows/pad24.yml .github/workflows/pad25.yml upgrade25.py corresponding/')
+          run(s)
+          PY25
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5-source
+          path: source-out/
+          if-no-files-found: error
