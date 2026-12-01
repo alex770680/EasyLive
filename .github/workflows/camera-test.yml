@@ -1,0 +1,71 @@
+name: Easy Live Camera Test
+on:
+  push:
+    paths: ['.github/workflows/camera-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$S" ]; then S="$(command -v sdkmanager)"; fi
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          B="$ANDROID_HOME/build-tools/36.0.0"
+          J="$ANDROID_HOME/platforms/android-36/android.jar"
+          mkdir -p classes dex out
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.easylive.cameratest">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
+            <uses-permission android:name="android.permission.CREATE_VIRTUAL_DEVICE"/>
+            <application android:label="Easy Live Camera Test" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".Probe" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          XML
+          cat > Probe.java <<'JAVA'
+          package dev.easylive.cameratest;
+          import android.app.Activity;
+          import android.os.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.hardware.camera2.CameraManager;
+          import android.widget.*;
+          public class Probe extends Activity {
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l=new LinearLayout(this);
+              l.setOrientation(1); l.setPadding(32,100,32,32);
+              setContentView(l);
+              String p="android.permission.CREATE_VIRTUAL_DEVICE";
+              String r="Easy Live Camera Test\n\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT;
+              r+="\n虚拟设备创建权限: "+(checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED?"已授予":"未授予");
+              try {r+="\n虚拟设备服务: "+(getSystemService("virtualdevice")!=null?"存在":"不可用");}catch(Exception e){r+="\n虚拟设备服务查询失败";}
+              try {r+="\n可枚举摄像头: "+((CameraManager)getSystemService(CAMERA_SERVICE)).getCameraIdList().length;}catch(Exception e){r+="\n摄像头枚举失败";}
+              r+="\n\n仅检测系统接口。不联网、不登录微信、不替换摄像头。";
+              TextView t=new TextView(this); t.setTextSize(20); t.setText(r); l.addView(t);
+            }
+          }
+          JAVA
+          javac -source 8 -target 8 -cp "$J" -d classes Probe.java
+          "$B/d8" --lib "$J" --min-api 29 --output dex classes/dev/easylive/cameratest/Probe.class
+          "$B/aapt2" link -I "$J" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -j unsigned.apk dex/classes.dex
+          "$B/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Easy Live Test'
+          "$B/apksigner" sign --ks debug.jks --ks-pass pass:android --key-pass pass:android --out out/EasyLive-CameraTest.apk aligned.apk
+          "$B/apksigner" verify out/EasyLive-CameraTest.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-CameraTest
+          path: out/
