@@ -1,0 +1,46 @@
+name: Easy Live Pad 2.5.3
+on:
+  push:
+    paths: ['.github/workflows/pad253.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build 2.5.3 HEVC fix
+        run: |
+          python3 - <<'PY'
+          import pathlib,textwrap
+          p=pathlib.Path('.github/workflows/pad252.yml')
+          code=textwrap.dedent(p.read_text().split("          python3 - <<'PY252'\n",1)[1].split('\n          PY252',1)[0])
+          code=code.replace('2.5.2','2.5.3')
+          code=code.replace('easylivepad252','easylivepad253')
+          code=code.replace('pad252.yml','pad253.yml')
+          old="run(step('Build ARM64 video engine'))"
+          new="run(step('Build ARM64 video engine').replace('n7.1.5','n8.1'))"
+          anchor="exec(compile(code,'build251','exec'))"
+          inject="assert code.count("+repr(old)+")==1\ncode=code.replace("+repr(old)+","+repr(new)+")\n"
+          line="exec(compile(code,'build252','exec'))"
+          assert code.count(line)==1
+          patch="assert code.count("+repr(anchor)+")==1\ncode=code.replace("+repr(anchor)+","+repr(inject)+ "+"+repr(anchor)+")\n"
+          code=code.replace(line,patch+line)
+          exec(compile(code,'build253','exec'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.3
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.3-source
+          path: source-out/
+          if-no-files-found: error
