@@ -65,7 +65,10 @@ jobs:
           cp upstream/LICENSE* upstream/app/src/main/assets/licenses/
       - name: Build APK
         working-directory: upstream
-        run: bash gradlew assembleDebug --no-daemon
+        run: |
+          sed -i 's/\bProcess\b/java.lang.Process/g' app/src/main/java/dev/konraditurbe/osmosis/ui/Relay.java
+          cp app/src/main/java/dev/konraditurbe/osmosis/ui/Relay.java ../source24/Relay.java
+          bash gradlew assembleDebug --no-daemon
       - name: Collect APK and corresponding source
         run: |
           mkdir -p out
