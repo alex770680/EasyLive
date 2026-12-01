@@ -1,0 +1,60 @@
+name: Easy Live Pad 2.5.2
+on:
+  push:
+    paths: ['.github/workflows/pad252.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build 2.5.2
+        run: |
+          python3 - <<'PY252'
+          import pathlib,subprocess,textwrap
+          p=pathlib.Path('.github/workflows/pad251.yml')
+          assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='087b0cb7d0fab71fffdd7977a4ff8b0874ccb7c7'
+          code=textwrap.dedent(p.read_text().split("          python3 - <<'PY'\n",1)[1].split('\n          PY',1)[0])
+          extra=r'''
+          q=Path('source24/Relay.java');s=q.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b,1)
+          rep('"-hls_segment_filename",new File(d,"s%06d.ts")','"-hls_segment_type","fmp4","-hls_fmp4_init_filename","init.mp4","-hls_segment_filename",new File(d,"s%06d.m4s")')
+          rep(' void awaitRaw(long g)',r""" boolean rawReady(){try{File init=new File(raw,"init.mp4"),list=new File(raw,"live.m3u8");if(init.length()==0||!list.isFile())return false;String s=new String(java.nio.file.Files.readAllBytes(list.toPath()),java.nio.charset.StandardCharsets.UTF_8);return s.contains("#EXT-X-MAP")&&s.split("#EXTINF:",-1).length>=3;}catch(Exception e){return false;}}
+           void awaitRaw(long g)""")
+          rep('if(!new File(raw,"live.m3u8").isFile()){','if(!rawReady()){')
+          rep('if(!running||!new File(raw,"live.m3u8").isFile())return;','if(!running||!rawReady())return;')
+          rep('"-threads","2","-live_start_index","-1","-i",new File(raw','"-threads","2","-analyzeduration","15000000","-probesize","12000000","-live_start_index","-2","-f","hls","-i",new File(raw')
+          rep('"-re","-live_start_index","-1","-i",new File(local','"-re","-analyzeduration","15000000","-probesize","12000000","-live_start_index","-2","-f","hls","-i",new File(local')
+          rep('ArrayList<String> a=cmd();Collections.addAll(a,"-listen"','ArrayList<String> a=cmd();a.set(a.indexOf("-loglevel")+1,"info");Collections.addAll(a,"-listen"')
+          rep('ArrayList<String> a=cmd();Collections.addAll(a,"-threads","2"','ArrayList<String> a=cmd();a.set(a.indexOf("-loglevel")+1,"info");Collections.addAll(a,"-threads","2"')
+          q.write_text(s)
+          q=Path('source24/Pad24.java');q.write_text(q.read_text().replace('Easy Live Pad 2.5.1','Easy Live Pad 2.5.2'))
+          q=Path('source24/patch.py');q.write_text(q.read_text().replace('easylivepad251','easylivepad252').replace('2.5.1-preview','2.5.2-preview').replace('Easy Live Pad 2.5.1','Easy Live Pad 2.5.2'))
+          '''
+          old="pathlib.Path('fix251.py').write_text(fix)"
+          assert code.count(old)==1
+          code=code.replace(old,"pathlib.Path('fix251.py').write_text(fix+"+repr(extra)+")")
+          code=code.replace("EasyLive-Pad-2.5.1","EasyLive-Pad-2.5.2")
+          code=code.replace(".github/workflows/pad251.yml corresponding/",".github/workflows/pad251.yml .github/workflows/pad252.yml corresponding/")
+          exec(compile(code,'build252','exec'))
+          PY252
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.2
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.2-source
+          path: source-out/
+          if-no-files-found: error
