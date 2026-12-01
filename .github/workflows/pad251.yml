@@ -1,0 +1,64 @@
+name: Easy Live Pad 2.5.1
+on:
+  push:
+    paths: ['.github/workflows/pad251.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build 2.5.1
+        run: |
+          python3 - <<'PY'
+          import pathlib,subprocess,textwrap
+          p=pathlib.Path('.github/workflows/pad25.yml')
+          assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='bf897be3fac617f177feeac7d203d5ec679a0715'
+          code=textwrap.dedent(p.read_text().split("          python3 - <<'PY25'\n",1)[1].split('\n          PY25',1)[0])
+          fix=r'''from pathlib import Path
+          q=Path('source24/Relay.java');s=q.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b,1)
+          rep('volatile String pushState=', 'volatile String detail="暂无合成错误",rawDetail="暂无接收错误";volatile String pushState=')
+          rep('while((line=br.readLine())!=null){String l=', """while((line=br.readLine())!=null){if((proc==compose||proc==p)&&!line.matches("^[a-zA-Z0-9_]+\\\\s*=.*")&&!line.trim().isEmpty()){String t=line.replaceAll("(?i)(rtmps?|https?)://[^\\\\s]+","[地址已隐藏]");String old=(proc==p?rawDetail:detail)+"\\n"+t;old=old.length()>2500?old.substring(old.length()-2500):old;if(proc==p)rawDetail=old;else detail=old;}String l=""")
+          rep('raw.mkdirs();local.mkdirs();erase(raw);erase(local);preview.delete();','raw.mkdirs();local.mkdirs();erase(raw);erase(local);preview.delete();rawDetail="暂无接收错误";detail="暂无合成错误";')
+          rep('preview.delete();erase(local);','preview.delete();erase(local);detail="暂无合成错误";')
+          rep('"-live_start_index","-1","-i",new File(raw','"-threads","2","-live_start_index","-1","-i",new File(raw')
+          rep('Collections.addAll(a,"-i",art.getPath());','Collections.addAll(a,"-threads","1","-i",art.getPath());')
+          rep('"-c:v","mjpeg","-q:v","5"','"-c:v","mjpeg","-threads:v","1","-pix_fmt","yuvj420p","-q:v","5"')
+          q.write_text(s)
+          q=Path('source24/Pad24.java');s=q.read_text()
+          rep('Easy Live Pad 2.5','Easy Live Pad 2.5.1')
+          rep('btn(top,"刷新",()->reload());','btn(top,"刷新",()->reload());btn(top,"诊断",()->diagnostics());')
+          rep(' void artPreview(){',""" void diagnostics(){new AlertDialog.Builder(c).setTitle("本地视频诊断").setMessage(relay.state+"\\n接收列表："+(relay.raw!=null&&new java.io.File(relay.raw,"live.m3u8").isFile()?"已生成":"未生成")+"\\n合成列表："+(relay.local!=null&&new java.io.File(relay.local,"live.m3u8").isFile()?"已生成":"未生成")+"\\n"+relay.rawDetail+"\\n"+relay.detail).setNegativeButton("关闭",null).setPositiveButton("重试合成",(d,x)->{try{relay.recompose();refresh();}catch(Exception e){msg(e.getMessage());}}).show();}
+           void artPreview(){""")
+          q.write_text(s)
+          q=Path('source24/patch.py');s=q.read_text().replace('easylivepad25','easylivepad251').replace('2.5-preview','2.5.1-preview').replace('Easy Live Pad 2.5','Easy Live Pad 2.5.1');q.write_text(s)
+          '''
+          pathlib.Path('fix251.py').write_text(fix)
+          old="python3 upgrade25.py source24\\ngit clone --depth 1"
+          assert code.count(old)==1
+          code=code.replace(old,"python3 upgrade25.py source24\\npython3 fix251.py\\ngit clone --depth 1")
+          code=code.replace("replace('EasyLive-Pad-2.4','EasyLive-Pad-2.5')","replace('EasyLive-Pad-2.4','EasyLive-Pad-2.5.1')")
+          code=code.replace('upgrade25.py corresponding/', 'upgrade25.py fix251.py .github/workflows/pad251.yml corresponding/')
+          exec(compile(code,'build251','exec'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.1
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.1-source
+          path: source-out/
+          if-no-files-found: error
