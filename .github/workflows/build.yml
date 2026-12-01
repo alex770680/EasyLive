@@ -1,84 +1,95 @@
-name: Easy Live Android debug APK
+name: Easy Live APK
 on:
-  workflow_dispatch:
   push:
-    paths:
-      - '.github/workflows/build.yml'
+    paths: ['.github/workflows/build.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: Fetch Osmosis v1.5.0
+      - name: Fetch source
         run: git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
-      - name: Prepare Android SDK and patch
+      - name: Install Android SDK
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'platforms;android-34'
-          mkdir -p android
-          cat > android/apply_patch.py <<'EASYLIVE_SOURCE'
-          #!/usr/bin/env python3
-          """Apply launcher extension to a local Osmosis checkout. No network or secrets."""
-          import argparse, pathlib, shutil, re, xml.etree.ElementTree as ET
-          A='{http://schemas.android.com/apk/res/android}'
-          ET.register_namespace('android',A[1:-1]); ET.register_namespace('tools','http://schemas.android.com/tools')
-          
-          def apply(root):
-              root=pathlib.Path(root); main=root/'app/src/main'; manifest=main/'AndroidManifest.xml'; gradle=root/'app/build.gradle'
-              if not manifest.is_file() or not gradle.is_file(): raise ValueError('Not an Osmosis Android checkout')
-              g=gradle.read_text(encoding='utf-8'); tree=ET.parse(manifest,parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))); app=tree.getroot().find('application')
-              if not re.search(r"namespace\s+['\"]dev\.konraditurbe\.osmosis['\"]",g) or app is None: raise ValueError('Unexpected upstream structure')
-              old=next((x for x in app.findall('activity') if x.get(A+'name') in ('.ui.MainActivity','dev.konraditurbe.osmosis.ui.MainActivity')),None)
-              if old is None: raise ValueError('Original camera activity not found')
-              if any(x.get(A+'name')=='.ui.EasyLiveActivity' for x in app.findall('activity')): print('Already patched'); return
-              launcher=[f for f in old.findall('intent-filter') if any(x.get(A+'name')=='android.intent.category.LAUNCHER' for x in f.findall('category')) and any(x.get(A+'name')=='android.intent.action.MAIN' for x in f.findall('action'))]
-              if len(launcher)!=1: raise ValueError('Original launcher unexpected; no changes made')
-              g2,n=re.subn(r'(applicationId\s+)[\'"]dev\.konraditurbe\.osmosis[\'"]',r'\1"dev.konraditurbe.osmosis.easylive"',g,count=1)
-              if n!=1: raise ValueError('Original application ID not found')
-              g2=re.sub(r'(versionName\s+)[\'\"][^\'\"]+[\'\"]',r'\1"2.0.0-dev1"',g2,count=1)
-              # Preserve upstream manifest permissions, application and network security config.
-              old.remove(launcher[0]); old.set(A+'exported','false')
-              new=ET.SubElement(app,'activity',{A+'name':'.ui.EasyLiveActivity',A+'exported':'true',A+'label':'Easy Live 2.0 DEV',A+'windowSoftInputMode':'adjustResize'})
-              new.append(launcher[0]); app.set(A+'label','Easy Live 2.0 DEV')
-              dst=main/'java/dev/konraditurbe/osmosis/ui/EasyLiveActivity.java'; dst.parent.mkdir(parents=True,exist_ok=True)
-              for f in (manifest,gradle): shutil.copy2(f,f.with_name(f.name+'.easylive-backup'))
-              shutil.copy2(pathlib.Path(__file__).with_name('EasyLiveActivity.java'),dst)
-              ET.indent(tree,space='    '); tree.write(manifest,encoding='utf-8',xml_declaration=True); gradle.write_text(g2,encoding='utf-8');print('Patched. Run Gradle assembleDebug with upstream SDK/JDK.')
-          if __name__=='__main__':
-              p=argparse.ArgumentParser();p.add_argument('checkout');a=p.parse_args();apply(a.checkout)
-          EASYLIVE_SOURCE
-          cat > android/EasyLiveActivity.java <<'EASYLIVE_SOURCE'
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK" ]; then SDK="$(command -v sdkmanager)"; fi
+          yes | "$SDK" --licenses >/dev/null || true
+          "$SDK" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Add Easy Live launcher
+        working-directory: upstream
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          a='{http://schemas.android.com/apk/res/android}'
+          ET.register_namespace('android',a[1:-1])
+          ET.register_namespace('tools','http://schemas.android.com/tools')
+          p=Path('app/src/main/AndroidManifest.xml')
+          t=ET.parse(p)
+          app=t.getroot().find('application')
+          old=next(x for x in app.findall('activity') if x.get(a+'name')=='.ui.MainActivity')
+          f=old.find('intent-filter')
+          old.remove(f)
+          old.set(a+'exported','false')
+          new=ET.SubElement(app,'activity',{a+'name':'.ui.EasyLiveActivity',a+'exported':'true'})
+          new.append(f)
+          app.set(a+'label','Easy Live 2.0 DEV')
+          t.write(p,encoding='utf-8',xml_declaration=True)
+          g=Path('app/build.gradle')
+          s=g.read_text().replace('applicationId "dev.konraditurbe.osmosis"','applicationId "dev.konraditurbe.osmosis.easylive"').replace('versionName "1.5.0"','versionName "2.0-dev"')
+          g.write_text(s)
+          PY
+          mkdir -p app/src/main/java/dev/konraditurbe/osmosis/ui
+          cat > app/src/main/java/dev/konraditurbe/osmosis/ui/EasyLiveActivity.java <<'JAVA'
           package dev.konraditurbe.osmosis.ui;
-          
           import android.app.Activity;
-          import android.content.*;
-          import android.graphics.Color;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.net.Uri;
           import android.os.Bundle;
-          import android.os.PersistableBundle;
-          import android.text.InputType;
-          import android.view.*;
+          import android.content.Intent;
+          import android.net.Uri;
           import android.widget.*;
-          
-          /** Launcher extension for the existing Osmosis camera screen. */
           public class EasyLiveActivity extends Activity {
-              private LinearLayout root;
-              private EditText relay, direct;
-              private final int dark=0xff101820, panel=0xff202c38, white=0xfff3f5f7, gray=0xffaebfce, green=0xff087d51;
-              private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-              private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(12));return d;}
-              private void label(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(null,Typeface.BOLD);t.setPadding(0,dp(9),0,dp(5));root.addView(t);}
-              private void button(String text,int color,Runnable r){Button b=new Button(this);b.setText(text);b.setTextSize(16);b.setAllCaps(false);b.setTextColor(white);b.setBackground(bg(color));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(51));p.setMargins(0,dp(5),0,dp(5));root.addView(b,p);b.setOnClickListener(v->r.run());}
-              private EditText field(String hint,boolean secret){EditText e=new EditText(this);e.setSingleLine(true);e.setTextColor(white);e.setHintTextColor(gray);e.setTextSize(14);e.setHint(hint);e.setPadding(dp(12),dp(10),dp(12),dp(10));e.setBackground(bg(panel));e.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_URI));e.setSaveEnabled(false);if(secret)e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);root.addView(e,new LinearLayout.LayoutParams(-1,dp(48)));return e;}
-              private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-              private void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){toast("未找到可用浏览器");}}
-              private void copy(String value,boolean sensitive){ClipboardManager c=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);ClipData clip=ClipData.newPlainText("Easy Live",value);if(sensitive&&android.os.Build.VERSION.SDK_INT>=24){PersistableBundle b=new PersistableBundle();b.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(b);}c.setPrimaryClip(clip);toast("已复制，进入相机 Stream 页面粘贴。直播后请清理剪贴板。");}
-              private String relayHost(){String host=relay.getText().toString().trim();String[]
+            @Override public void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l=new LinearLayout(this);
+              l.setOrientation(1);
+              l.setPadding(32,64,32,32);
+              l.setBackgroundColor(0xff101820);
+              setContentView(l);
+              TextView t=new TextView(this);
+              t.setText("Easy Live 2.0\n微信视频号 · 开发测试版");
+              t.setTextColor(-1);
+              t.setTextSize(24);
+              l.addView(t);
+              Button w=new Button(this);
+              w.setText("打开官方视频号助手");
+              l.addView(w);
+              w.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://channels.weixin.qq.com/"))));
+              Button c=new Button(this);
+              c.setText("连接大疆相机 / RTMP 推流");
+              l.addView(c);
+              c.setOnClickListener(v->startActivity(new Intent(this,MainActivity.class)));
+              TextView info=new TextView(this);
+              info.setText("请从视频号助手获取推流地址和密钥，再进入相机 Stream 页面。\n本版尚不支持手机端视频合成或微信自动授权。");
+              info.setTextColor(-1);
+              l.addView(info);
+            }
+          }
+          JAVA
+      - name: Compile APK
+        working-directory: upstream
+        run: bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and license
+        run: |
+          mkdir -p out
+          cp upstream/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-2.0-dev.apk
+          cp upstream/LICENSE* out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-APK
+          path: out/
