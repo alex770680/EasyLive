@@ -1,0 +1,154 @@
+name: Easy Live Glass 1.0
+on:
+  push:
+    paths: ['.github/workflows/glass10.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1-source
+          run-id: '46748123029'
+          github-token: ${{ github.token }}
+          path: base-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1
+          run-id: '46748123029'
+          github-token: ${{ github.token }}
+          path: base-apk
+      - name: Prepare Glass source
+        run: |
+          tar xzf base-source/*.tar.gz
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,shutil,zipfile
+          base=Path('corresponding/source24')
+          for n,h in {'Pad24.java':'ea90a779e01bec15b97af5bad35148fe529bf0268a88d77cd2b69a6ad26e25a9','Relay.java':'7022532ecc6f7a0716ab7c46728b84ef68074be14f10efcba38d50ceef1a75a3'}.items():
+              assert hashlib.sha256((base/n).read_bytes()).hexdigest()==h,n
+          app=Path('corresponding/osmosis/app')
+          j=app/'src/main/java/dev/konraditurbe/osmosis/ui'
+          def rep(a,b):
+              global s
+              assert a in s,a
+              s=s.replace(a,b,1)
+          p=app/'build.gradle';s=p.read_text()
+          rep('applicationId "dev.konraditurbe.osmosis"','applicationId "dev.konraditurbe.osmosis.easyliveglass10"')
+          rep('versionName "1.5.0"','versionName "1.0"')
+          rep('android {','android {\n    packaging { jniLibs { useLegacyPackaging = true } }')
+          rep('minSdk 29','minSdk 29\n        ndk { abiFilters "arm64-v8a" }')
+          p.write_text(s)
+          p=app/'src/main/AndroidManifest.xml';s=p.read_text()
+          rep('<application','<queries><package android:name="com.xiaomi.superhexa"/></queries>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>\n    <application')
+          rep('android:label="@string/app_name"','android:label="Easy Live Glass"')
+          rep('android:name=".ui.MainActivity"','android:name=".ui.MainActivity" android:screenOrientation="portrait"')
+          rep('</application>','<service android:name=".ui.Relay$Keep" android:exported="false" android:foregroundServiceType="connectedDevice"/></application>')
+          p.write_text(s)
+          (j/'MainActivity.kt').unlink()
+          (j/'MainActivity.java').write_text('''package dev.konraditurbe.osmosis.ui;
+          import android.os.Bundle;
+          import android.content.Intent;
+          import android.view.View;
+          import androidx.appcompat.app.AppCompatActivity;
+          public class MainActivity extends AppCompatActivity {
+            Pad24 pad;
+            @Override public void onCreate(Bundle b){super.onCreate(b);pad=new Pad24(this,new View(this));}
+            public boolean padActive(){return pad!=null&&pad.relay.running;}
+            public String padState(){return padActive()?"眼镜接收已开启":"眼镜接收未开启";}
+            public void padStop(){if(pad!=null)pad.ended();stopService(new Intent(this,Relay.Keep.class));}
+            @Override public void onBackPressed(){if(pad!=null&&pad.navigateBack())return;if(padActive()){new android.app.AlertDialog.Builder(this).setMessage("停止接收并退出？").setNegativeButton("取消",null).setPositiveButton("退出",(d,w)->{padStop();finish();}).show();}else super.onBackPressed();}
+            @Override protected void onDestroy(){if(pad!=null)pad.close();super.onDestroy();}
+          }
+          ''')
+          s=(base/'Relay.java').read_text()
+          rep('int width=720','boolean landscape=true; int cropX=50; String inputUrl=""; int width=720')
+          rep('width=p.getInt("width",720);','landscape=p.getBoolean("landscape",true);cropX=p.getInt("crop_x",50);width=p.getInt("width",720);')
+          rep('.putInt("width",width)', '.putBoolean("landscape",landscape).putInt("crop_x",cropX).putInt("width",width)')
+          rep('lastIp=ip();String in="rtmp://"+lastIp+":1935/live/"+UUID.randomUUID().toString().replace("-","");','lastIp=ip();inputUrl="rtmp://"+lastIp+":1935/live/"+UUID.randomUUID().toString().replace("-","");launchReceiver();return inputUrl;\n }\n synchronized void launchReceiver()throws Exception{\n String in=inputUrl;')
+          rep('monitor(run,n->{if(p==run){stop();state="相机接收结束 / "+n;if(c.padActive())c.padStop();}});','monitor(run,n->{if(p==run&&running){p=null;stopPush();java.lang.Process old=compose;compose=null;kill(old);preview.delete();state="输入断开，正在重新监听";ui.postDelayed(()->{if(running&&generation==g&&p==null)try{launchReceiver();}catch(Exception e){stop();state="重新监听失败："+e.getMessage();}},1500);}});')
+          rep('ui.postDelayed(()->awaitRaw(g),400);return in;','ui.postDelayed(()->awaitRaw(g),400);')
+          rep('if(raw==null)return false;', 'if(p==null||!p.isAlive()||raw==null)return false;')
+          rep('int W=width,H=W*16/9;','int W=landscape?width*16/9:width,H=landscape?width:width*16/9;')
+          rep('int baseH=art!=null&&!alpha?H*900/1280:H;','int baseH=art!=null&&!alpha&&!landscape?H*900/1280:H;')
+          rep('String camScale="[0:v]scale="+cw+":"+ch+":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";','String camScale="[0:v]"+(landscape?"":"crop=w=trunc(min(iw\\\\,ih*9/16)/2)*2:h=trunc(min(ih\\\\,iw*16/9)/2)*2:x=(iw-ow)*"+cropX+"/100:y=(ih-oh)/2,")+"scale="+cw+":"+ch+":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";')
+          rep('"+fps+",format=yuv420p,split=2[v][p];[p]fps=6,scale=270:480[pv]"','"+fps+",format=yuv420p,split=2[v][p];[p]fps=6,scale="+(landscape?"480:270":"270:480")+"[pv]"')
+          s=s.replace('等待相机视频','等待小米眼镜 RTMP 音视频').replace('相机','眼镜').replace('Easy Live 直播运行中','Easy Live Glass 接收中')
+          (j/'Relay.java').write_text(s)
+          s=(base/'Pad24.java').read_text()
+          rep('boolean closed=false;', 'boolean closed=false; TextView inputStatus;')
+          rep('title(work,"9:16  本地合成预览");','title(work,"横屏 / 竖屏  本地合成预览");')
+          rep('title(art,"直播背景 · 竖屏 9:16");','title(art,"直播背景 · 横屏 / 竖屏");')
+          start=s.index(' LinearLayout cameraPage=col();');end=s.index(' LinearLayout nav=row();',start)
+          s=s[:start]+''' LinearLayout cameraPage=scrollPage(5);title(cameraPage,"小米眼镜 RTMP 接收");
+          label(cameraPage,"先开启本地接收，然后将地址粘贴到小米眼镜 App 的自定义 RTMP 开播页面。单手机：在本机小米眼镜 App 中开播。双手机：在控制眼镜的手机上手动输入本机显示的地址；两台手机必须处于可互通的局域网。",14);
+          inputStatus=label(cameraPage,"接收尚未开启",13);inputStatus.setTextIsSelectable(true);
+          button(cameraPage,"开启 RTMP 接收",true,()->openReceiver());
+          button(cameraPage,"复制完整 RTMP 地址",false,()->copyInput(false));
+          button(cameraPage,"复制服务器地址（如分栏）",false,()->copyInput(true));
+          button(cameraPage,"复制推流密钥（如分栏）",false,()->copyKey());
+          button(cameraPage,"打开小米眼镜 App",true,()->openXiaomi());
+          button(cameraPage,"接收 IP / 手机热点设置",false,()->networkForm());
+          button(cameraPage,"返回工作台查看预览",false,()->show(0));
+          button(cameraPage,"停止接收",false,()->disconnect());
+          '''+s[end:]
+          rep(' void networkForm(){',''' void openReceiver(){try{if(relay.running){msg("接收已经开启");return;}c.startForegroundService(new Intent(c,Relay.Keep.class));String u=relay.start("");inputStatus.setText(u);refresh();msg("接收进程已启动，请复制地址并开始眼镜推流");}catch(Exception e){c.padStop();msg("接收启动失败："+e.getMessage());}}
+          void copyText(String v){((ClipboardManager)c.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RTMP",v));msg("已复制");}
+          void copyInput(boolean split){if(!relay.running){msg("请先开启 RTMP 接收");return;}String u=relay.inputUrl;copyText(split?u.substring(0,u.lastIndexOf('/')):u);}
+          void copyKey(){if(!relay.running){msg("请先开启 RTMP 接收");return;}copyText(relay.inputUrl.substring(relay.inputUrl.lastIndexOf('/')+1));}
+          void openXiaomi(){Intent i=c.getPackageManager().getLaunchIntentForPackage("com.xiaomi.superhexa");if(i==null){msg("未找到小米眼镜 App，请手动打开");return;}c.startActivity(i);msg("请在小米眼镜 App 中选择自定义 RTMP");}
+          void networkForm(){''')
+          rep('void qualityControls(LinearLayout l){Spinner res=', 'void qualityControls(LinearLayout l){Spinner ratio=options(l,"直播方向",new String[]{"16:9 横屏","9:16 竖屏裁切"},relay.landscape?0:1);SeekBar crop=slider(l,"竖屏裁切位置",0,100,relay.cropX);Spinner res=')
+          rep('new String[]{"540 × 960","720 × 1280"}','new String[]{"540p","720p"}')
+          rep('relay.width=res.getSelectedItemPosition()==0?540:720;','relay.landscape=ratio.getSelectedItemPosition()==0;relay.cropX=crop.getProgress();relay.width=res.getSelectedItemPosition()==0?540:720;resizeCanvas(preview);resizeCanvas(artView);')
+          rep('void title(LinearLayout l,String s){',''' void resizeCanvas(ImageView v){int w=c.getResources().getDisplayMetrics().widthPixels-dp(32);int max=Math.round(c.getResources().getDisplayMetrics().heightPixels*0.49f);int h=relay.landscape?Math.min(max,w*9/16):Math.min(max,w*16/9);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(relay.landscape?h*16/9:h*9/16,h);p.gravity=Gravity.CENTER_HORIZONTAL;v.setLayoutParams(p);}
+          void title(LinearLayout l,String s){''')
+          rep('l.addView(v,p);return v;','l.addView(v,p);resizeCanvas(v);return v;')
+          rep('relay.width+"×"+(relay.width*16/9)','(relay.landscape?relay.width*16/9:relay.width)+"×"+(relay.landscape?relay.width:relay.width*16/9)')
+          rep('public void refresh(){status.setText','public void refresh(){if(inputStatus!=null)inputStatus.setText(relay.running?relay.inputUrl+"\\n"+relay.state:"接收尚未开启");status.setText')
+          s=s.replace('Easy Live 3.1','Easy Live Glass 1.0').replace('相机','眼镜').replace('可手动填写手机热点网关IPv4','可手动填写本机局域网IPv4（不是另一台手机的热点网关）').replace('眼镜HLS接收 → 合成','眼镜RTMP接收 → 本机HLS缓冲 → 合成')
+          (j/'Pad24.java').write_text(s)
+          apk=next(Path('base-apk').glob('*.apk'))
+          with zipfile.ZipFile(apk) as z:
+              n='lib/arm64-v8a/libeasyffmpeg.so';dest=app/'src/main/jniLibs/arm64-v8a/libeasyffmpeg.so';dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(z.read(n))
+              for n in z.namelist():
+                  if n.startswith('assets/licenses/') and not n.endswith('/'):
+                      dest=app/'src/main'/n;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(z.read(n))
+          shutil.copy2(j/'Relay.java',base/'Relay.java');shutil.copy2(j/'Pad24.java',base/'Pad24.java')
+          PY
+      - name: Build APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Glass-1.0.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Glass-1.0.apk
+          unzip -l out/EasyLive-Glass-1.0.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/glass10.yml corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Glass-1.0-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Glass-1.0
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Glass-1.0-source
+          path: source-out/
+          if-no-files-found: error
