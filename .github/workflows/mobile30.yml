@@ -1,0 +1,163 @@
+name: Easy Live Mobile 3.0
+on:
+  push:
+    paths: ['.github/workflows/mobile30.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.4-source
+          run-id: '46722158508'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Build Easy Live Mobile 3.0
+        run: |
+          python3 - <<'PY'
+          import pathlib,base64,lzma,json,subprocess,textwrap,hashlib,tarfile
+          payload="""
+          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
+          AAAEWVo=
+          """
+          payload=''.join(payload.split())
+          assert hashlib.sha256(payload.encode()).hexdigest()=='9d9127b0d23f87b1f2bb5f7438d168bfebf12d91f67c80e3abe951aebe8a5811'
+          delta=json.loads(lzma.decompress(base64.b64decode(payload)))
+          expected={
+              'Pad24.java':'84166b4a4f68f201b47449284011be9fdbc563eee2dd2fb9d1d251f931d9b1a8',
+              'Relay.java':'da40ccba07c39dcd2eb950c4e44c2ee773bfaee610e6ca5cb1c4268f653b5a16',
+              'patch.py':'3ed5e0e973d54b73798a61668cea02192fedf7933361e721442ad60a0a13d252'
+          }
+          src=pathlib.Path('source24')
+          src.mkdir(exist_ok=True)
+          archive=next(pathlib.Path('base-source').glob('*.tar.gz'))
+          with tarfile.open(archive,'r:gz') as t:
+              for name,parts in delta.items():
+                  assert name in expected
+                  old=t.extractfile('corresponding/source24/'+name).read().decode('utf-8')
+                  new=''.join(old[x[0]:x[1]] if isinstance(x,list) else x for x in parts)
+                  assert hashlib.sha256(new.encode()).hexdigest()==expected[name],name
+                  (src/name).write_text(new)
+          p=pathlib.Path('.github/workflows/pad24.yml')
+          assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='2a5e9851e3625542ead6480297fce4698ff15bb5'
+          w=p.read_text()
+          def step(name):
+              part=w.split('      - name: '+name+'\n',1)[1].split('\n      - ',1)[0]
+              return textwrap.dedent(part.split('        run: |\n',1)[1])
+          def run(s):
+              subprocess.run(['bash','-e','-c',s],check=True)
+          prepare=step('Fetch and prepare source')
+          clone='git clone --depth 1 --branch v1.5.0'
+          assert prepare.count(clone)==1
+          run(prepare[prepare.index(clone):])
+          run(step('Install Android SDK and NDK'))
+          engine=step('Build ARM64 video engine')
+          assert engine.count('n7.1.5')==1
+          run(engine.replace('n7.1.5','n8.1'))
+          run('cd upstream && bash gradlew assembleDebug --no-daemon')
+          collect=step('Collect APK and corresponding source')
+          collect=collect.replace('EasyLive-Pad-2.4','EasyLive-Mobile-3.0')
+          collect=collect.replace('cp .github/workflows/pad24.yml corresponding/','cp .github/workflows/pad24.yml .github/workflows/mobile30.yml corresponding/')
+          collect=collect.replace('cp pad24-a.txt pad24-b.txt corresponding/','true')
+          run(collect)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.0
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.0-source
+          path: source-out/
+          if-no-files-found: error
