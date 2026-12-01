@@ -1,0 +1,93 @@
+name: Easy Live Pad 2.4
+on:
+  push:
+    paths: ['.github/workflows/pad24.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch and prepare source
+        run: |
+          python3 - <<'PY'
+          import base64,lzma,json,pathlib,hashlib
+          p=pathlib.Path('source24');p.mkdir(exist_ok=True)
+          payload=pathlib.Path('pad24-a.txt').read_text().strip()+pathlib.Path('pad24-b.txt').read_text().strip()
+          assert hashlib.sha256(payload.encode()).hexdigest()=='ecfbd0db185186e290fdad92e658cfd61d14504eccebf13d1bdad7a2d409ebdc', 'Source payload is incomplete'
+          for name,source in json.loads(lzma.decompress(base64.b64decode(payload))).items():
+              assert name in ['Pad24.java','Relay.java','patch.py']
+              (p/name).write_text(source)
+          PY
+          git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
+          cd upstream
+          python3 ../source24/patch.py
+      - name: Install Android SDK and NDK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$S" ]; then S="$(command -v sdkmanager)"; fi
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: Build ARM64 video engine
+        run: |
+          set -euxo pipefail
+          P="$PWD/native-prefix"
+          T="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$T/aarch64-linux-android29-clang" AR="$T/llvm-ar" RANLIB="$T/llvm-ranlib" STRIP="$T/llvm-strip"
+          git init x264
+          git -C x264 remote add origin https://github.com/mirror/x264.git
+          git -C x264 fetch --depth 1 origin 31e19f92f00c7003fa115047ce50978bc98c3a0d
+          git -C x264 checkout FETCH_HEAD
+          cd x264
+          ./configure --prefix="$P" --host=aarch64-linux-android --enable-static --enable-pic --disable-cli --disable-opencl
+          make -j2
+          make install
+          cd ..
+          git clone --depth 1 --branch n7.1.5 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
+          cd ffmpeg-src
+          PKG_CONFIG_LIBDIR="$P/lib/pkgconfig" ./configure --prefix="$P" --target-os=android --arch=aarch64 --enable-cross-compile --cc="$CC" --ar="$AR" --ranlib="$RANLIB" --strip="$STRIP" --enable-gpl --enable-libx264 --enable-zlib --enable-pic --enable-static --disable-shared --disable-autodetect --disable-ffplay --disable-ffprobe --disable-doc --disable-debug --pkg-config-flags=--static --extra-cflags="-I$P/include" --extra-ldflags="-L$P/lib -Wl,-z,max-page-size=16384"
+          make -j2 ffmpeg
+          cd ..
+          D=upstream/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$D"
+          cp ffmpeg-src/ffmpeg "$D/libeasyffmpeg.so"
+          "$T/llvm-readelf" -h "$D/libeasyffmpeg.so"
+          mkdir -p upstream/app/src/main/assets/licenses
+          cp ffmpeg-src/COPYING.GPLv2 upstream/app/src/main/assets/licenses/ffmpeg.txt
+          cp x264/COPYING upstream/app/src/main/assets/licenses/x264.txt
+          cp upstream/LICENSE* upstream/app/src/main/assets/licenses/
+      - name: Build APK
+        working-directory: upstream
+        run: bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and corresponding source
+        run: |
+          mkdir -p out
+          cp upstream/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Pad-2.4.apk
+          cp upstream/LICENSE* out/
+          unzip -l out/EasyLive-Pad-2.4.apk | grep libeasyffmpeg.so
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Pad-2.4.apk
+          mkdir -p corresponding/{osmosis,ffmpeg,x264} source-out
+          git -C upstream archive HEAD | tar -xf - -C corresponding/osmosis
+          git -C ffmpeg-src archive HEAD | tar -xf - -C corresponding/ffmpeg
+          git -C x264 archive HEAD | tar -xf - -C corresponding/x264
+          cp -r source24 corresponding/
+          cp .github/workflows/pad24.yml corresponding/
+          cp pad24-a.txt pad24-b.txt corresponding/
+          tar -czf source-out/EasyLive-Pad-2.4-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.4
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.4-source
+          path: source-out/
+          if-no-files-found: error
