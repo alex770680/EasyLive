@@ -1,0 +1,188 @@
+name: Easy Live Mobile 3.1
+on:
+  push:
+    paths: ['.github/workflows/mobile31.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.0-source
+          run-id: '46736419852'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Prepare verified 3.0 source and apply 3.1 fixes
+        run: |
+          python3 - <<'PY31'
+          import pathlib,tarfile,hashlib,subprocess,textwrap
+          src=pathlib.Path('source24');src.mkdir(exist_ok=True)
+          expected={'patch.py': '3ed5e0e973d54b73798a61668cea02192fedf7933361e721442ad60a0a13d252', 'Pad24.java': '84166b4a4f68f201b47449284011be9fdbc563eee2dd2fb9d1d251f931d9b1a8', 'Relay.java': 'da40ccba07c39dcd2eb950c4e44c2ee773bfaee610e6ca5cb1c4268f653b5a16'}
+          archive=next(pathlib.Path('base-source').glob('*.tar.gz'))
+          with tarfile.open(archive,'r:gz') as t:
+              for name,digest in expected.items():
+                  data=t.extractfile('corresponding/source24/'+name).read()
+                  assert hashlib.sha256(data).hexdigest()==digest,name
+                  (src/name).write_bytes(data)
+          from pathlib import Path
+          p=Path('source24/Relay.java');s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,(a,s.count(a))
+              s=s.replace(a,b,1)
+          rep('private volatile String pushSecret="",pushUrl="";', 'private volatile String pushSecret="",pushUrl=""; volatile boolean pushWanted=false; volatile long pushLast=0,pushTime=0,pushEpoch=0; volatile String pushRate="--",pushFps="--"; int retries=0; String manualIp="",lastIp=""; int udpPort=1936;')
+          rep('windowY=p.getInt("y",50);','windowY=p.getInt("y",50);manualIp=p.getString("manual_ip","");')
+          rep('.putInt("y",windowY).apply();','.putInt("y",windowY).putString("manual_ip",manualIp).apply();')
+          start=s.index(' String ip()throws Exception');end=s.index(' final Handler ui=',start)
+          s=s[:start]+''' String ip()throws Exception{
+            ArrayList<String> candidates=new ArrayList<>(),hotspot=new ArrayList<>();String wifi=null;
+            ConnectivityManager cm=(ConnectivityManager)c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network n=cm.getActiveNetwork();NetworkCapabilities cap=n==null?null:cm.getNetworkCapabilities(n);
+            if(cap!=null&&cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){
+             LinkProperties lp=cm.getLinkProperties(n);if(lp!=null)for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address){wifi=a.getAddress().getHostAddress();break;}
+            }
+            for(Enumeration<NetworkInterface> en=NetworkInterface.getNetworkInterfaces();en!=null&&en.hasMoreElements();){
+             NetworkInterface ni=en.nextElement();if(!ni.isUp()||ni.isLoopback())continue;String name=ni.getName().toLowerCase(Locale.ROOT);
+             for(Enumeration<InetAddress> ad=ni.getInetAddresses();ad.hasMoreElements();){
+              InetAddress ia=ad.nextElement();if(!(ia instanceof Inet4Address)||!ia.isSiteLocalAddress())continue;
+              String addr=ia.getHostAddress();candidates.add(addr);
+              if(name.startsWith("ap")||name.contains("softap")||name.startsWith("swlan")||name.startsWith("wlan")||name.startsWith("br")||name.startsWith("wifi")||name.startsWith("tether"))hotspot.add(addr);
+             }
+            }
+            if(!manualIp.isEmpty()){if(candidates.contains(manualIp))return manualIp;throw new IOException("手动IP不属于当前手机，请重新选择或清除手动IP");}
+            if(wifi!=null)return wifi;if(hotspot.size()==1)return hotspot.get(0);
+            if(hotspot.size()>1)throw new IOException("发现多个局域网IP："+hotspot+"；请在连接相机页面设置接收IP");
+            throw new IOException("未识别局域网地址，请开启Wi-Fi或手机2.4GHz热点；必要时手动设置接收IP");
+           }
+           boolean pushActive(){return pushWanted||push!=null;}
+          '''+s[end:]
+          rep('String in="rtmp://"+ip()+":1935/live/"','lastIp=ip();String in="rtmp://"+lastIp+":1935/live/"')
+          rep('"-timeout","120","-i",in,','"-timeout","120","-i",in.replaceFirst("rtmp://[^/]+:1935","rtmp://0.0.0.0:1935"),')
+          rep('rawDetail="暂无接收错误";detail="暂无合成错误";\n  ArrayList','rawDetail="暂无接收错误";detail="暂无合成错误";try(DatagramSocket sock=new DatagramSocket(0,InetAddress.getByName("127.0.0.1"))){udpPort=sock.getLocalPort();}\n  ArrayList')
+          s=s.replace('if(push!=null)throw new IOException("请先停止微信推流");','if(pushActive())throw new IOException("请先停止微信推流");')
+          rep('if(push==null&&art!=null)','if(!pushActive()&&art!=null)')
+          rep('"-tune","zerolatency","-b:v"','"-tune","zerolatency","-x264-params","repeat-headers=1","-b:v"')
+          rep('[p]fps=10,scale=270:480[pv]','[p]fps=6,scale=270:480[pv]')
+          rep('"-b:a","128k","-ar","44100");hls(a,local);','"-b:a",kbps<=1000?"64k":"96k","-ar","44100","-f","mpegts","-mpegts_flags","+resend_headers","-flush_packets","1","udp://127.0.0.1:"+udpPort+"?pkt_size=1316");')
+          rep('&&new File(local,"live.m3u8").isFile()','')
+          rep('if(proc==push&&line.startsWith("speed="))pushSpeed=line.substring(6).trim();','''if(proc==push){if(line.startsWith("speed="))pushSpeed=line.substring(6).trim();if(line.startsWith("bitrate="))pushRate=line.substring(8).trim();if(line.startsWith("fps="))pushFps=line.substring(4).trim();if(line.startsWith("out_time_us=")){try{long t=Long.parseLong(line.substring(12).trim());if(t>pushTime){pushTime=t;pushLast=android.os.SystemClock.elapsedRealtime();pushState="微信转推中 · 已发送视频数据，请核对官方预览";}}catch(NumberFormatException ignored){}}}''')
+          start=s.index(' synchronized void startPush(');end=s.index(' void kill(',start)
+          s=s[:start]+''' synchronized void startPush(String out)throws Exception{
+            if(!available())throw new IOException("请先确认本地预览正常");if(pushActive())throw new IOException("微信推流已启动或正在重连");
+            if(!(out.startsWith("rtmp://")||out.startsWith("rtmps://")))throw new IOException("请输入完整 RTMP 地址");
+            pushUrl=out;pushSecret=out.substring(out.lastIndexOf('/')+1);retries=0;pushWanted=true;pushEpoch++;
+            try{launchPush();}catch(Exception e){pushWanted=false;pushState="推流启动失败";throw e;}
+           }
+           synchronized void launchPush()throws Exception{
+            if(!pushWanted||!available())throw new IOException("相机或合成未就绪");
+            pushDetail="等待微信连接";pushSpeed=pushFps=pushRate="--";pushTime=0;pushLast=android.os.SystemClock.elapsedRealtime();
+            ArrayList<String> a=cmd();a.set(a.indexOf("-loglevel")+1,"info");
+            Collections.addAll(a,"-analyzeduration","1000000","-probesize","1000000","-f","mpegts","-i","udp://127.0.0.1:"+udpPort+"?fifo_size=4096&overrun_nonfatal=1&timeout=12000000","-map","0:v:0","-map","0:a:0?","-c","copy","-rw_timeout","10000000","-flvflags","no_duration_filesize","-f","flv",pushUrl);
+            java.lang.Process run=new ProcessBuilder(a).redirectErrorStream(true).start();push=run;pushState="正在连接微信，等待视频数据";
+            monitor(run,n->{if(push==run){push=null;retryPush("连接中断 / "+n);}});ui.postDelayed(()->watchPush(run),3000);
+           }
+           void watchPush(java.lang.Process run){
+            if(push!=run||!pushWanted)return;long lag=android.os.SystemClock.elapsedRealtime()-pushLast;
+            if(lag>16000){long epoch=pushEpoch;push=null;new Thread(()->{kill(run);ui.post(()->{if(pushWanted&&push==null&&epoch==pushEpoch)retryPush("超过16秒未发送新数据");});},"push-timeout").start();return;}
+            if(lag>5000)pushState="网络或转推阻塞 · "+(lag/1000)+"秒未发送新数据";
+            ui.postDelayed(()->watchPush(run),3000);
+           }
+           void retryPush(String why){
+            if(!pushWanted){pushState="已停止微信转推";return;}
+            if(!available()||retries>=3){pushWanted=false;pushState="微信转推失败："+why+"；请检查网络与地址后重试";return;}
+            int attempt=++retries;long epoch=pushEpoch;pushState="微信转推异常："+why+"；正在重连 "+attempt+"/3";
+            ui.postDelayed(()->{if(!pushWanted||push!=null||epoch!=pushEpoch||attempt!=retries)return;try{launchPush();}catch(Exception e){retryPush("重连启动失败");}},2000L*attempt);
+           }
+          '''+s[end:]
+          rep('synchronized void stopPush(){java.lang.Process q=push;push=null;kill(q);pushState="未推流";}','synchronized void stopPush(){pushEpoch++;pushWanted=false;java.lang.Process q=push;push=null;kill(q);pushState="已停止微信转推";pushSpeed=pushFps=pushRate="--";}')
+          rep('boolean rawReady(){try{File init=','boolean rawReady(){if(raw==null)return false;try{File init=')
+          p.write_text(s)
+          p=Path('source24/Pad24.java');s=p.read_text()
+          s=s.replace('Easy Live 3.0','Easy Live 3.1').replace('relay.push!=null','relay.pushActive()').replace('relay.push==null','!relay.pushActive()')
+          rep('b.setOnClickListener(v->r.run());','b.setOnClickListener(v->{b.setEnabled(false);b.setAlpha(0.55f);h.postDelayed(()->{b.setEnabled(true);b.setAlpha(1f);},500);try{r.run();}catch(Exception e){msg("操作失败："+e.getMessage());}});')
+          rep('button(r,"断开相机",false,()->disconnect());cameraPage.addView','button(r,"断开相机",false,()->disconnect());button(cameraPage,"接收IP / 手机热点设置",false,()->networkForm());label(cameraPage,"手机热点：开启2.4GHz热点，在相机连接表单填写热点名称与密码。无需手机加入另一个Wi-Fi。",12);cameraPage.addView')
+          rep(' void show(int p){',''' void networkForm(){
+            if(relay.running){msg("请先断开相机再调整接收IP");return;}
+            EditText e=new EditText(c);e.setSingleLine(true);e.setHint("留空自动识别");e.setText(relay.manualIp);
+            String detected;try{detected=relay.ip();}catch(Exception x){detected=x.getMessage();}
+            new AlertDialog.Builder(c).setTitle("接收IP / 手机热点").setMessage("当前识别："+detected+"\\n可手动填写手机热点网关IPv4，留空自动识别。").setView(e).setNegativeButton("取消",(d,x)->msg("未修改")).setPositiveButton("保存",(d,x)->{String old=relay.manualIp;relay.manualIp=e.getText().toString().trim();try{String ip=relay.ip();relay.saveConfig();msg("接收IP已保存："+ip);}catch(Exception ex){if(relay.manualIp.isEmpty()){relay.saveConfig();msg("已恢复自动识别，请开启热点或Wi-Fi");}else{relay.manualIp=old;msg(ex.getMessage());}}}).show();
+           }
+           void show(int p){''')
+          rep('w.setWebViewClient(new WebViewClient(){public boolean','w.setWebViewClient(new WebViewClient(){boolean failed=false;public void onPageStarted(WebView v,String url,Bitmap favicon){failed=false;if(page==2)header.setText("视频号后台 · 加载中");}public void onPageFinished(WebView v,String url){if(page==2&&!failed)header.setText("视频号后台 · 页面已加载");}public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){failed=true;if(page==2){header.setText("视频号后台 · 加载失败");msg("网页加载失败："+e.getDescription());}}}public boolean')
+          rep('void reload(){w.reload();}void back(){if(w.canGoBack())w.goBack();else show(0);}void wHome(){w.loadUrl','void reload(){header.setText("视频号后台 · 刷新中");w.reload();}void back(){if(w.canGoBack()){msg("正在返回上一页");w.goBack();}else show(0);}void wHome(){header.setText("视频号后台 · 正在打开首页");w.loadUrl')
+          rep('if(u==null)return;try{relay.select(u);','if(u==null){msg("已取消选择背景");return;}try{relay.select(u);')
+          rep('msg("背景已保存");','msg(relay.running?"背景已保存，等待新合成画面":"背景已保存");')
+          rep('picker.launch(new String[]{"image/*"});','msg("请选择背景文件");picker.launch(new String[]{"image/*"});')
+          rep('relay.clear();try{relay.recompose();}catch(Exception e){msg(e.getMessage());}artPreview();refresh();','relay.clear();try{relay.recompose();artPreview();refresh();msg(relay.running?"背景已清除，等待新合成画面":"背景已清除");}catch(Exception e){msg("背景已清除，重新合成失败："+e.getMessage());}')
+          rep('remove("rtmp_url").apply();refresh();','remove("rtmp_url").apply();refresh();msg("推流参数已清空");')
+          rep('relay.startPush(prefs().getString("rtmp_url",""));refresh();','relay.startPush(prefs().getString("rtmp_url",""));refresh();msg("正在连接微信，等待视频数据");')
+          rep('if(!relay.pushActive())return;new AlertDialog','if(!relay.pushActive()){msg("当前没有微信推流");return;}new AlertDialog')
+          rep('relay.stopPush();refresh();}).show();','relay.stopPush();refresh();msg("微信转推已停止");}).show();')
+          rep('void disconnect(){new AlertDialog','void disconnect(){if(!relay.running&&!c.padActive()){msg("当前没有相机连接");return;}new AlertDialog')
+          rep('(d,x)->c.padStop()).show();','(d,x)->{msg("正在断开相机");c.padStop();}).show();')
+          rep('void retryCompose(){try{relay.recompose();refresh();}catch(Exception e){msg(e.getMessage());}}','void retryCompose(){try{if(!relay.running||!relay.rawReady()){msg("设置待应用，尚未收到相机画面");return;}relay.recompose();refresh();msg("正在重新合成，等待预览");}catch(Exception e){msg(e.getMessage());}}')
+          rep('new String[]{"1200 kbps","1800 kbps","2500 kbps"},relay.kbps==1200?0:relay.kbps==2500?2:1','new String[]{"800 kbps（弱网）","1200 kbps","1800 kbps","2500 kbps"},relay.kbps==800?0:relay.kbps==1200?1:relay.kbps==2500?3:2')
+          rep('new int[]{1200,1800,2500}[rate.getSelectedItemPosition()]','new int[]{800,1200,1800,2500}[rate.getSelectedItemPosition()]')
+          rep('relay.windowX=relay.windowY=50;relay.saveConfig();retryCompose();','relay.windowX=relay.windowY=50;relay.saveConfig();retryCompose();msg("默认布局已保存");')
+          rep('void capture(boolean addr){if(relay.pushActive())return;','void capture(boolean addr){if(relay.pushActive()){msg("请先停止微信推流");return;}')
+          rep('if(addr)a=x;else k=x;refresh();','if(addr)a=x;else k=x;refresh();msg(addr?"已获取地址："+Uri.parse(a).getHost():"已获取密钥（已隐藏）");')
+          rep('if(!"https".equals(u.getScheme())||!"channels.weixin.qq.com".equals(u.getHost()))return;','if(!"https".equals(u.getScheme())||!"channels.weixin.qq.com".equals(u.getHost())){msg("请打开视频号后台并复制参数");return;}')
+          rep('if(addr)a=t;else k=t;refresh();','if(addr)a=t;else k=t;refresh();msg(addr?"已获取地址："+Uri.parse(a).getHost():"已获取密钥（已隐藏）");')
+          rep('void form(){LinearLayout','void form(){if(relay.pushActive()){msg("请先停止微信推流再修改参数");return;}LinearLayout')
+          rep('msg("推流参数已保存");','msg("参数格式核对通过并保存；服务器连接须以实际推流为准");')
+          rep('String in=relay.start(out);show(0);return in;','String in=relay.start(out);show(0);msg("本地接收已启动："+Uri.parse(in).getHost()+"，等待相机画面");return in;')
+          rep('public void ended(){relay.stop();artPreview();refresh();}','public void ended(){relay.stop();artPreview();refresh();msg("相机已断开");}')
+          rep('String logs(){return c.padState()','String logs(){return "架构：相机HLS接收 → 合成 → 本机UDP直转RTMP（无二次HLS）\\n接收IP："+relay.lastIp+"\\n"+c.padState()')
+          rep('relay.pushSpeed+"\\n\\n【微信转推】','relay.pushSpeed+" · 帧率："+relay.pushFps+" · 实际码率："+relay.pushRate+"\\n重连次数："+relay.retries+"/3\\n\\n【微信转推】')
+          rep('+"\\n"+relay.pushState);if(page==3)','+"\\n"+relay.pushState+"\\n转推："+relay.pushSpeed+" · "+relay.pushRate);if(page==3)')
+          p.write_text(s)
+          p=Path('source24/patch.py');s=p.read_text().replace('Easy Live 3.0','Easy Live 3.1').replace('easylivemobile30','easylivemobile31').replace('3.0-preview','3.1-preview')
+          p.write_text(s)
+          print('Verified and patched 3.0 source successfully')
+          PY31
+      - name: Fetch and prepare application
+        run: |
+          git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
+          cd upstream
+          python3 ../source24/patch.py
+      - name: Build ARM64 video engine and APK
+        run: |
+          python3 - <<'BUILD31'
+          import pathlib,subprocess,textwrap
+          p=pathlib.Path('.github/workflows/pad24.yml')
+          assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='2a5e9851e3625542ead6480297fce4698ff15bb5'
+          w=p.read_text()
+          def step(name):
+              part=w.split('      - name: '+name+'\n',1)[1].split('\n      - ',1)[0]
+              return textwrap.dedent(part.split('        run: |\n',1)[1])
+          def run(s):subprocess.run(['bash','-e','-c',s],check=True)
+          run(step('Install Android SDK and NDK'))
+          engine=step('Build ARM64 video engine')
+          assert engine.count('n7.1.5')==1
+          run(engine.replace('n7.1.5','n8.1'))
+          run('cd upstream && bash gradlew assembleDebug --no-daemon')
+          collect=step('Collect APK and corresponding source').replace('EasyLive-Pad-2.4','EasyLive-Mobile-3.1')
+          collect=collect.replace('cp .github/workflows/pad24.yml corresponding/','cp .github/workflows/pad24.yml .github/workflows/mobile31.yml corresponding/')
+          collect=collect.replace('cp pad24-a.txt pad24-b.txt corresponding/','true')
+          run(collect)
+          BUILD31
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1-source
+          path: source-out/
+          if-no-files-found: error
