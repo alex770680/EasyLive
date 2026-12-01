@@ -1,0 +1,124 @@
+name: Easy Live Channels
+on:
+  push:
+    paths: ['.github/workflows/channels.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
+      - run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$S" ]; then S="$(command -v sdkmanager)"; fi
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Add Channels browser
+        working-directory: upstream
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          a='{http://schemas.android.com/apk/res/android}'
+          ET.register_namespace('android',a[1:-1])
+          ET.register_namespace('tools','http://schemas.android.com/tools')
+          p=Path('app/src/main/AndroidManifest.xml')
+          t=ET.parse(p)
+          app=t.getroot().find('application')
+          old=next(x for x in app.findall('activity') if x.get(a+'name')=='.ui.MainActivity')
+          f=old.find('intent-filter')
+          old.remove(f)
+          old.set(a+'exported','false')
+          new=ET.SubElement(app,'activity',{a+'name':'.ui.ChannelsActivity',a+'exported':'true',a+'configChanges':'orientation|screenSize|keyboardHidden'})
+          new.append(f)
+          app.set(a+'label','Easy Live Channels')
+          t.write(p,encoding='utf-8',xml_declaration=True)
+          g=Path('app/build.gradle')
+          g.write_text(g.read_text().replace('applicationId "dev.konraditurbe.osmosis"','applicationId "dev.konraditurbe.osmosis.channels"').replace('versionName "1.5.0"','versionName "2.1-dev"'))
+          m=Path('app/src/main/java/dev/konraditurbe/osmosis/ui/MainActivity.kt')
+          m.write_text(m.read_text().replace("url.substringBefore('?')","rtmpHost"))
+          PY
+          mkdir -p app/src/main/java/dev/konraditurbe/osmosis/ui
+          cat > app/src/main/java/dev/konraditurbe/osmosis/ui/ChannelsActivity.java <<'JAVA'
+          package dev.konraditurbe.osmosis.ui;
+          import android.app.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.view.*;
+          import android.webkit.*;
+          import android.widget.*;
+          public class ChannelsActivity extends Activity {
+            final String site="https://channels.weixin.qq.com/";
+            LinearLayout root; WebView web;
+            void btn(LinearLayout l,String s,Runnable r){
+              Button b=new Button(this);b.setText(s);l.addView(b);b.setOnClickListener(v->r.run());
+            }
+            void txt(String s){
+              TextView t=new TextView(this);t.setText(s);t.setTextSize(17);root.addView(t);
+            }
+            void base(){
+              root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,100,24,24);setContentView(root);
+            }
+            public void onCreate(Bundle b){super.onCreate(b);home();}
+            void msg(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+            void home(){
+              if(web!=null){web.stopLoading();web.destroy();web=null;}
+              base();txt("Easy Live 2.1\n微信视频号专用测试版");
+              btn(root,"视频号助手 · 电脑模式",()->browser());
+              btn(root,"系统浏览器备用入口",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(site))));
+              btn(root,"导入本场推流参数",()->form());
+              btn(root,"连接大疆 / RTMP 推流",()->camera());
+              btn(root,"清除本地推流密钥",()->{getSharedPreferences("osmosis",0).edit().remove("rtmp_url").apply();msg("已清除");});
+              txt("请从官方后台获取推流参数，导入后左滑相机进入 Stream。");
+            }
+            boolean trusted(Uri u){
+              String h=u.getHost();
+              return "https".equals(u.getScheme())&&h!=null&&(h.equals("qq.com")||h.endsWith(".qq.com")||h.equals("wechat.com")||h.endsWith(".wechat.com"));
+            }
+            void browser(){
+              base();LinearLayout bar=new LinearLayout(this);
+              btn(bar,"返回",()->home());btn(bar,"刷新",()->web.reload());
+              btn(bar,"横竖屏",()->setRequestedOrientation(getResources().getConfiguration().orientation==2?1:0));
+              root.addView(bar);
+              web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+              WebSettings s=web.getSettings();
+              s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+              s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
+              s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);
+              s.setAllowFileAccess(false);s.setAllowContentAccess(false);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+              java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(s.getUserAgentString());
+              s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+(m.find()?m.group(1):"131.0.0.0")+" Safari/537.36");
+              CookieManager.getInstance().setAcceptCookie(true);
+              web.setWebViewClient(new WebViewClient(){
+                public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !trusted(r.getUrl());}
+              });
+              web.setWebChromeClient(new WebChromeClient());web.loadUrl(site);
+            }
+            void form(){
+              base();txt("本场直播参数");
+              EditText a=new EditText(this);a.setHint("RTMP 推流地址");a.setSingleLine(true);a.setSaveEnabled(false);root.addView(a);
+              EditText k=new EditText(this);k.setHint("推流密钥");k.setSingleLine(true);
+              k.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+              k.setSaveEnabled(false);k.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);root.addView(k);
+              btn(root,"保存并进入相机",()->{
+                String u=a.getText().toString().trim(),key=k.getText().toString().trim();
+                if(!u.startsWith("rtmp://")&&!u.startsWith("rtmps://")){msg("请输入有效的 RTMP 地址");return;}
+                if(!key.isEmpty())u=u.replaceAll("/+$","")+"/"+key.replaceAll("^/+","");
+                getSharedPreferences("osmosis",0).edit().putString("rtmp_url",u).apply();
+                k.setText("");a.setText("");camera();
+              });
+              btn(root,"返回",()->home());
+              txt("完整推流地址可不填密钥。参数保存在应用私有存储，直播后可清除。");
+            }
+            void camera(){CookieManager.getInstance().flush();startActivity(new Intent(this,MainActivity.class));}
+            public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else if(web!=null)home();else super.onBackPressed();}
+            protected void onPause(){sup
