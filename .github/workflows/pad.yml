@@ -1,0 +1,59 @@
+name: Easy Live Pad 2.3
+on:
+  push:
+    paths: ['.github/workflows/pad.yml','PadUi.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: git clone --depth 1 --branch v1.5.0 https://github.com/KonradIT/osmosis.git upstream
+      - run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$S" ]; then S="$(command -v sdkmanager)"; fi
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Pad workbench
+        working-directory: upstream
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('app/src/main/AndroidManifest.xml')
+          s=p.read_text().replace('android:name=".ui.MainActivity"','android:name=".ui.MainActivity" android:screenOrientation="sensorLandscape"',1).replace('android:label="@string/app_name"','android:label="Easy Live Pad"',1)
+          p.write_text(s)
+          g=Path('app/build.gradle')
+          g.write_text(g.read_text().replace('applicationId "dev.konraditurbe.osmosis"','applicationId "dev.konraditurbe.osmosis.easylivepad"').replace('versionName "1.5.0"','versionName "2.3-dev"'))
+          m=Path('app/src/main/java/dev/konraditurbe/osmosis/ui/MainActivity.kt')
+          s=m.read_text()
+          def rep(a,b):
+              global s
+              assert a in s,a
+              s=s.replace(a,b,1)
+          rep('    override fun onCreate(savedInstanceState: Bundle?) {','    private var padUi: PadUi? = null\n    fun padActive() = rtmpBusy || rtmpStreaming\n    fun padState() = if (rtmpStreaming) "相机推流中" else if (rtmpBusy) "相机连接中" else "未推流"\n    fun padStop() { if (padActive()) rtmp?.stop() }\n    override fun onCreate(savedInstanceState: Bundle?) {')
+          rep('setContentView(R.layout.activity_main)','val pad = PadUi(this, layoutInflater.inflate(R.layout.activity_main, null)); padUi = pad')
+          rep('val root = findViewById<View>(R.id.mainRoot)','val root = pad.root')
+          rep('override fun handleOnBackPressed() {','override fun handleOnBackPressed() {\n                if (padActive()) { toast("请先停止推流再退出"); return }')
+          rep('private fun renderLock() {','private fun renderLock() {\n        padUi?.refresh()')
+          rep('override fun onDestroy() {','override fun onDestroy() {\n        padUi?.close()')
+          s=s.replace("url.substringBefore('?')","rtmpHost")
+          m.write_text(s)
+          PY
+          cp ../PadUi.java app/src/main/java/dev/konraditurbe/osmosis/ui/PadUi.java
+      - working-directory: upstream
+        run: bash gradlew assembleDebug --no-daemon
+      - run: |
+          mkdir -p out
+          cp upstream/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Pad-2.3.apk
+          cp upstream/LICENSE* out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.3
+          path: out/
+          if-no-files-found: error
