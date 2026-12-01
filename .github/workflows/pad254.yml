@@ -1,0 +1,52 @@
+name: Easy Live Pad 2.5.4
+on:
+  push:
+    paths: ['.github/workflows/pad254.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build 2.5.4 smoother preview
+        run: |
+          python3 - <<'PY'
+          import pathlib,textwrap
+          p=pathlib.Path('.github/workflows/pad253.yml')
+          outer=textwrap.dedent(p.read_text().split("          python3 - <<'PY'\n",1)[1].split('\n          PY',1)[0])
+          perf=r'''
+          q=Path('source24/Relay.java');s=q.read_text()
+          rep('[p]fps=4,scale=360:640[pv]','[p]fps=12,scale=360:640[pv]')
+          q.write_text(s)
+          q=Path('source24/Pad24.java');s=q.read_text()
+          rep('long stamp=0;','long stamp=0,lastStatus=0;')
+          rep('if(closed)return;refresh();','if(closed)return;long now=SystemClock.uptimeMillis();if(now-lastStatus>=800){lastStatus=now;refresh();}')
+          rep('h.postDelayed(this,800);','h.postDelayed(this,66);')
+          q.write_text(s)
+          '''
+          anchor='old="run(step(\'Build ARM64 video engine\'))"'
+          assert outer.count(anchor)==1
+          marker="q=Path('source24/patch.py');"
+          insert=("assert code.count("+repr(marker)+")==1\n"
+                  "code=code.replace("+repr(marker)+","+repr(perf)+"+"+repr(marker)+")\n"
+                  "code=code.replace('2.5.3','2.5.4').replace('easylivepad253','easylivepad254').replace('pad253.yml','pad253.yml .github/workflows/pad254.yml')\n")
+          outer=outer.replace(anchor,insert+anchor,1)
+          exec(compile(outer,'build254','exec'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.4
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Pad-2.5.4-source
+          path: source-out/
+          if-no-files-found: error
