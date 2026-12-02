@@ -165,7 +165,7 @@ jobs:
            ScrollView extScroll=new ScrollView(c);externalPanel=col();extScroll.addView(externalPanel);cameraPage.addView(extScroll,new LinearLayout.LayoutParams(-1,0,1));externalPanel.setVisibility(View.GONE);extScroll.setVisibility(View.GONE);externalScroll=extScroll;
            cameraPage.addView(cam,new LinearLayout.LayoutParams(-1,0,1));
            inputStatus=label(externalPanel,"",13);inputStatus.setTextIsSelectable(true);
-           phonePermissions=c.registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),m->{if(Boolean.TRUE.equals(m.get(android.Manifest.permission.CAMERA))&&Boolean.TRUE.equals(m.get(android.Manifest.permission.RECORD_AUDIO)))openPhone(pendingFront);else msg("请授予摄像头及麦克风权限");});
+           phonePermissions=c.registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),permissionsResult->{if(Boolean.TRUE.equals(permissionsResult.get(android.Manifest.permission.CAMERA))&&Boolean.TRUE.equals(permissionsResult.get(android.Manifest.permission.RECORD_AUDIO)))openPhone(pendingFront);else msg("请授予摄像头及麦克风权限");});
            '''+s[end:]
           rep('LinearLayout externalPanel;','LinearLayout externalPanel; ScrollView externalScroll;')
           rep(' void networkForm(){',''' public boolean externalActive(){return relay.running&&!c.padActive();}
