@@ -1,0 +1,240 @@
+name: Easy Live Unified 3.2
+on:
+  push:
+    paths: ['.github/workflows/unified32.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1-source
+          run-id: '46748123029'
+          github-token: ${{ github.token }}
+          path: base-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Mobile-3.1
+          run-id: '46748123029'
+          github-token: ${{ github.token }}
+          path: base-apk
+      - name: Apply unified camera patches
+        run: |
+          tar xzf base-source/*.tar.gz
+          cat > PhoneCapture.java <<'JAVA32'
+          package dev.konraditurbe.osmosis.ui;
+          import android.annotation.SuppressLint;
+          import android.content.Context;
+          import android.hardware.camera2.*;
+          import android.hardware.camera2.params.StreamConfigurationMap;
+          import android.media.MediaRecorder;
+          import android.os.*;
+          import android.util.Size;
+          import android.view.Surface;
+          import java.io.*;
+          import java.util.*;
+          import java.util.function.*;
+
+          // Camera2 -> Android hardware H.264/AAC recorder -> MPEG-TS pipe -> the common FFmpeg ingest.
+          final class PhoneCapture implements AutoCloseable {
+           private final Context c; private final OutputStream dest; private final IntConsumer angle; private final Consumer<String> error;
+           private final HandlerThread thread=new HandlerThread("easy-camera"); private Handler h;
+           private volatile boolean closed=false; private CameraDevice camera; private CameraCaptureSession session; private MediaRecorder recorder;
+           private ParcelFileDescriptor readFd,writeFd; private boolean started=false;
+           PhoneCapture(Context c,OutputStream dest,IntConsumer angle,Consumer<String> error){this.c=c;this.dest=dest;this.angle=angle;this.error=error;}
+           void start(boolean front){thread.start();h=new Handler(thread.getLooper());h.post(()->setup(front));}
+           @SuppressLint("MissingPermission") private void setup(boolean front){try{
+            if(closed)return;
+            CameraManager manager=c.getSystemService(CameraManager.class);String id=null;CameraCharacteristics info=null;
+            for(String candidate:manager.getCameraIdList()){CameraCharacteristics q=manager.getCameraCharacteristics(candidate);Integer f=q.get(CameraCharacteristics.LENS_FACING);if(f!=null&&f==(front?CameraCharacteristics.LENS_FACING_FRONT:CameraCharacteristics.LENS_FACING_BACK)){id=candidate;info=q;break;}}
+            if(id==null||info==null)throw new IOException("未找到对应手机镜头");
+            Integer sensor=info.get(CameraCharacteristics.SENSOR_ORIENTATION);angle.accept(sensor==null?90:sensor);
+            StreamConfigurationMap map=info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);Size[] sizes=map==null?null:map.getOutputSizes(MediaRecorder.class);
+            if(sizes==null||sizes.length==0)throw new IOException("该手机没有可用的录制尺寸");
+            Size chosen=sizes[0];long best=Long.MAX_VALUE;for(Size size:sizes){long area=(long)size.getWidth()*size.getHeight();long score=Math.abs(area-1280L*720)+((size.getWidth()*9==size.getHeight()*16)?0:2000000L)+(area>1920L*1080?10000000L:0);if(score<best){best=score;chosen=size;}}
+            ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();readFd=pipe[0];writeFd=pipe[1];final ParcelFileDescriptor input=readFd;
+            new Thread(()->{try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(input);OutputStream out=dest){byte[] b=new byte[32768];for(int n;(n=in.read(b))!=-1;)out.write(b,0,n);}catch(IOException e){if(!closed)fail("视频管道："+e.getMessage());}},"easy-camera-pipe").start();
+            recorder=Build.VERSION.SDK_INT>=31?new MediaRecorder(c):new MediaRecorder();recorder.setAudioSource(MediaRecorder.AudioSource.MIC);recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_2_TS);recorder.setOutputFile(writeFd.getFileDescriptor());recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setVideoSize(chosen.getWidth(),chosen.getHeight());recorder.setVideoFrameRate(30);recorder.setVideoEncodingBitRate(2500000);recorder.setAudioChannels(1);recorder.setAudioSamplingRate(44100);recorder.setAudioEncodingBitRate(96000);recorder.setOnErrorListener((r,w,x)->fail("MediaRecorder "+w+" / "+x));recorder.prepare();
+            manager.openCamera(id,new CameraDevice.StateCallback(){public void onOpened(CameraDevice d){if(closed){d.close();return;}camera=d;configure();}public void onDisconnected(CameraDevice d){d.close();fail("摄像头连接中断");}public void onError(CameraDevice d,int e){d.close();fail("摄像头错误 "+e);}},h);
+            h.postDelayed(()->{if(!closed&&!started)fail("手机镜头启动超时");},12000);
+           }catch(Exception e){fail(e.getClass().getSimpleName()+": "+e.getMessage());}}
+           private void configure(){try{Surface surface=recorder.getSurface();CaptureRequest.Builder request=camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);request.addTarget(surface);request.set(CaptureRequest.CONTROL_MODE,CameraMetadata.CONTROL_MODE_AUTO);
+            camera.createCaptureSession(Collections.singletonList(surface),new CameraCaptureSession.StateCallback(){public void onConfigured(CameraCaptureSession s){if(closed){s.close();return;}session=s;try{s.setRepeatingRequest(request.build(),null,h);recorder.start();started=true;}catch(Exception e){fail("开始采集："+e.getMessage());}}public void onConfigureFailed(CameraCaptureSession s){s.close();fail("摄像头录制配置失败");}},h);
+           }catch(Exception e){fail("相机配置："+e.getMessage());}}
+           private void fail(String why){if(closed)return;error.accept(why);close();}
+           public synchronized void close(){if(closed)return;closed=true;if(h==null)return;h.post(()->{try{dest.close();}catch(Exception ignored){}try{if(session!=null){session.stopRepeating();session.abortCaptures();}}catch(Exception ignored){}if(session!=null)session.close();if(camera!=null)camera.close();if(recorder!=null){try{if(started)recorder.stop();}catch(Exception ignored){}recorder.release();}try{if(writeFd!=null)writeFd.close();}catch(Exception ignored){}try{if(readFd!=null)readFd.close();}catch(Exception ignored){}thread.quitSafely();});}
+          }
+          JAVA32
+          cat > unified32.py <<'PY32'
+          from pathlib import Path
+          import subprocess,hashlib,shutil
+          root=Path('corresponding'); base=root/'source24'; osmo=root/'osmosis'
+          for n,h in {'Pad24.java':'ea90a779e01bec15b97af5bad35148fe529bf0268a88d77cd2b69a6ad26e25a9','Relay.java':'7022532ecc6f7a0716ab7c46728b84ef68074be14f10efcba38d50ceef1a75a3','patch.py':'3369f6971094ef0b92ce6da296584b5a6b5db0b3c7025af1a9e81e54f92a646e'}.items():
+              assert hashlib.sha256((base/n).read_bytes()).hexdigest()==h,n
+          subprocess.run(['python3','../source24/patch.py'],cwd=osmo,check=True)
+          app=osmo/'app'; j=app/'src/main/java/dev/konraditurbe/osmosis/ui'
+          def load(p):
+              global s
+              s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,(a,s.count(a))
+              s=s.replace(a,b,1)
+          def save(p):p.write_text(s)
+          p=app/'build.gradle';load(p)
+          rep('easylivemobile31','easyliveunified32');rep('3.1-preview','3.2-unified-preview');save(p)
+          p=app/'src/main/AndroidManifest.xml';load(p)
+          rep('Easy Live 3.1','Easy Live 3.2')
+          rep('<application','''<queries><package android:name="com.xiaomi.superhexa"/></queries>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+              <application''')
+          rep('connectedDevice|mediaProcessing','connectedDevice|mediaProcessing|camera|microphone');save(p)
+          p=j.parent/'ble/CameraModel.kt';load(p)
+          rep('CameraModel("Osmo 360", wpa3 = true, rsdkDeviceId = 0xFF66)','CameraModel("Osmo 360", wpa3 = true, rsdkDeviceId = 0xFF66, livestream = true)')
+          rep('BY_ID[modelId]?.let { return it }','''val compact = name?.lowercase()?.replace(Regex("[^a-z0-9]"), "").orEmpty()
+                      // Experimental common DJI RTMP protocol. No invented second-generation BLE ID.
+                      if (compact.contains("360ii") || compact.contains("3602"))
+                          return CameraModel("Osmo 360 II", wpa3 = true, livestream = true)
+                      if (compact.contains("osmo360") && modelId !in BY_ID)
+                          return CameraModel("Osmo 360", wpa3 = true, livestream = true)
+                      BY_ID[modelId]?.let { return it }''');save(p)
+          p=j/'MainActivity.kt';load(p)
+          rep('fun padState() = if (rtmpStreaming) "相机推流中" else if (rtmpBusy) "相机连接中" else "未推流"','fun padState() = if (rtmpStreaming) "大疆推流中" else if (rtmpBusy) "大疆: " + rtmpStep else padUi?.externalState() ?: "未推流"')
+          rep('fun padStop() { if (padActive()) rtmp?.stop() }','fun padStop() { if (padActive()) rtmp?.stop() else padUi?.ended() }')
+          rep('if (padActive()) { toast("请先结束直播并停止推流"); return }','if (padActive() || padUi?.externalActive() == true) { toast("请先结束直播并停止推流"); return }')
+          rep('if (!r.model.livestream) { toast("该相机尚未支持直播"); return }','''if (padUi?.externalActive() == true) { toast("请先停止当前视频源"); return }
+                  if (!r.model.livestream) { toast("该相机尚未支持直播；可使用手动RTMP"); return }''')
+          rep('padUi?.target(rtmpPref("rtmp_url", ""))','padUi?.target(r.model.name)')
+          rep('toast(reason)\n                // The link','padUi?.cameraResult(reason)\n                toast(reason)\n                // The link');save(p)
+          p=j/'Relay.java';load(p)
+          rep('int udpPort=1936;','''int udpPort=1936; String source="",inputUrl=""; int rotation=0; volatile int phoneAngle=0; boolean landscape=false; PhoneCapture phone;''')
+          rep('width=p.getInt("width",720);','width=p.getInt("width",720);rotation=p.getInt("rotation",0);landscape=p.getBoolean("landscape",false);')
+          rep('.putInt("width",width)','.putInt("width",width).putInt("rotation",rotation).putBoolean("landscape",landscape)')
+          rep('if(running)throw new IOException("请先断开相机");lastIp=ip();String in="rtmp://"+lastIp+":1935/live/"+UUID.randomUUID().toString().replace("-","");','''return startInput(false,false);
+           }
+           synchronized String startPhone(boolean front)throws Exception{return startInput(true,front);}
+           synchronized String startInput(boolean builtIn,boolean front)throws Exception{
+            if(running)throw new IOException("请先停止当前视频源");lastIp=builtIn?"本机":ip();String in=builtIn?"":("rtmp://"+lastIp+":1935/live/"+UUID.randomUUID().toString().replace("-",""));inputUrl=in;''')
+          rep('Collections.addAll(a,"-listen","1","-timeout","120","-i",in.replaceFirst("rtmp://[^/]+:1935","rtmp://0.0.0.0:1935"),"-map","0:v:0","-map","0:a:0?","-c","copy");','''if(builtIn)Collections.addAll(a,"-f","mpegts","-i","pipe:0");else Collections.addAll(a,"-listen","1","-timeout","120","-i",in.replaceFirst("rtmp://[^/]+:1935","rtmp://0.0.0.0:1935"));
+            Collections.addAll(a,"-map","0:v:0","-map","0:a:0?","-c","copy");''')
+          rep('monitor(run,n->{if(p==run){stop();state="相机接收结束 / "+n;if(c.padActive())c.padStop();}});','''monitor(run,n->{if(p==run){String why="视频接收结束 / "+n;c.padStop();stop();state=why;}});
+            if(builtIn){phone=new PhoneCapture(c,run.getOutputStream(),angle->phoneAngle=angle,why->ui.post(()->{if(p==run){c.padStop();stop();state="手机镜头失败："+why;rawDetail=why;}}));phone.start(front);}
+            ''')
+          rep('int W=width,H=W*16/9;','int W=landscape?width*16/9:width,H=landscape?width:width*16/9;')
+          rep('int baseH=art!=null&&!alpha?H*900/1280:H;','int baseH=art!=null&&!alpha&&!landscape?H*900/1280:H;')
+          rep('String camScale="[0:v]scale="','String camScale="[0:v]"+rotationFilter()+"scale="')
+          rep('scale=270:480[pv]','scale="+(landscape?"480:270":"270:480")+"[pv]')
+          rep(' synchronized void recompose()throws Exception{',''' String rotationFilter(){
+            if(rotation==1)return "";
+            if(rotation==2)return "transpose=clock,";
+            if(rotation==3)return "transpose=cclock,";
+            if(rotation==4)return "hflip,vflip,";
+            if(source.startsWith("手机")){int a=phoneAngle;return a==90?"transpose=clock,":a==270?"transpose=cclock,":a==180?"hflip,vflip,":"";}
+            if(source.contains("360")&&!landscape)return "transpose=clock:passthrough=portrait,";
+            return "";
+           }
+           synchronized void recompose()throws Exception{''')
+          rep('synchronized void stop(){stopPush();','synchronized void stop(){if(phone!=null){phone.close();phone=null;}inputUrl="";stopPush();')
+          rep('if(Build.VERSION.SDK_INT>=35&&i!=null&&i.getBooleanExtra("compose",false))','if(i!=null&&i.getBooleanExtra("phone",false))type=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA|android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;if(Build.VERSION.SDK_INT>=35&&i!=null&&i.getBooleanExtra("compose",false))');save(p)
+          p=j/'Pad24.java';load(p)
+          rep('boolean closed=false;', 'boolean closed=false; TextView inputStatus; LinearLayout externalPanel; int inputMode=0; boolean pendingFront; ActivityResultLauncher<String[]> phonePermissions; String cameraFailure="";')
+          s=s.replace('Easy Live 3.1','Easy Live 3.2')
+          rep('title(work,"9:16  本地合成预览");','title(work,"本地合成预览 · 横屏 / 竖屏");')
+          rep('title(art,"直播背景 · 竖屏 9:16");','title(art,"直播背景 · 横屏 / 竖屏");')
+          rep('l.addView(v,p);return v;','l.addView(v,p);resizeCanvas(v);return v;')
+          rep(' void title(LinearLayout l,String s){',''' void resizeCanvas(ImageView v){int w=c.getResources().getDisplayMetrics().widthPixels-dp(32),max=Math.round(c.getResources().getDisplayMetrics().heightPixels*0.49f);int hh=relay.landscape?Math.min(max,w*9/16):Math.min(max,w*16/9);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(Math.max(1,relay.landscape?hh*16/9:hh*9/16),Math.max(1,hh));p.gravity=Gravity.CENTER_HORIZONTAL;v.setLayoutParams(p);}
+           void title(LinearLayout l,String s){''')
+          start=s.index(' LinearLayout cameraPage=col();');end=s.index(' LinearLayout nav=row();',start)
+          s=s[:start]+''' LinearLayout cameraPage=col();pages[5]=cameraPage;body.addView(cameraPage,new FrameLayout.LayoutParams(-1,-1));
+           r=row();cameraPage.addView(r);button(r,"大疆",true,()->chooseSource(0));button(r,"小米眼镜",true,()->chooseSource(1));button(r,"手机镜头",true,()->chooseSource(2));
+           r=row();cameraPage.addView(r);button(r,"返回工作台",false,()->show(0));button(r,"停止当前源",false,()->disconnect());
+           button(cameraPage,"接收IP / 手机热点设置",false,()->networkForm());
+           ScrollView extScroll=new ScrollView(c);externalPanel=col();extScroll.addView(externalPanel);cameraPage.addView(extScroll,new LinearLayout.LayoutParams(-1,0,1));externalPanel.setVisibility(View.GONE);extScroll.setVisibility(View.GONE);externalScroll=extScroll;
+           cameraPage.addView(cam,new LinearLayout.LayoutParams(-1,0,1));
+           inputStatus=label(externalPanel,"",13);inputStatus.setTextIsSelectable(true);
+           phonePermissions=c.registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),m->{if(Boolean.TRUE.equals(m.get(android.Manifest.permission.CAMERA))&&Boolean.TRUE.equals(m.get(android.Manifest.permission.RECORD_AUDIO)))openPhone(pendingFront);else msg("请授予摄像头及麦克风权限");});
+           '''+s[end:]
+          rep('LinearLayout externalPanel;','LinearLayout externalPanel; ScrollView externalScroll;')
+          rep(' void networkForm(){',''' public boolean externalActive(){return relay.running&&!c.padActive();}
+           public String externalState(){return relay.running?relay.source:"未推流";}
+           public void cameraResult(String reason){cameraFailure=reason==null?"":reason.replaceAll("(?i)(rtmps?|https?)://[^ ]+","[地址已隐藏]");}
+           void chooseSource(int mode){
+            if(relay.running||c.padActive()){msg("先停止当前视频源再切换");return;}inputMode=mode;cam.setVisibility(mode==0?View.VISIBLE:View.GONE);externalScroll.setVisibility(mode==0?View.GONE:View.VISIBLE);externalPanel.setVisibility(mode==0?View.GONE:View.VISIBLE);externalPanel.removeAllViews();inputStatus=label(externalPanel,"尚未接入",13);inputStatus.setTextIsSelectable(true);
+            if(mode==0){msg("大疆360请先切换相机单镜头模式；可通过手动RTMP备用");return;}
+            if(mode==1){label(externalPanel,"小米眼镜：开启接收并复制RTMP地址，在官方App自定义直播中粘贴。也可用作大疆Mimo的手动RTMP备用入口。",13);button(externalPanel,"开启 RTMP 接收",true,()->openExternal(false));button(externalPanel,"360 手动 RTMP 接收",false,()->openExternal(true));button(externalPanel,"复制完整 RTMP 地址",false,()->copyInput(0));button(externalPanel,"复制服务器地址",false,()->copyInput(1));button(externalPanel,"复制推流密钥",false,()->copyInput(2));button(externalPanel,"打开小米眼镜 App",false,()->{Intent i=c.getPackageManager().getLaunchIntentForPackage("com.xiaomi.superhexa");if(i==null)msg("未找到小米眼镜App，请手动打开");else c.startActivity(i);});}
+            else {label(externalPanel,"使用手机本机摄像头和麦克风；无需热点。保持Easy Live运行。",13);button(externalPanel,"开启后置镜头",true,()->askPhone(false));button(externalPanel,"开启前置镜头",true,()->askPhone(true));}
+           }
+           void openExternal(boolean is360){try{if(relay.running||c.padActive()){msg("请先停止当前源");return;}relay.source=is360?"Osmo 360 手动RTMP":"小米眼镜 / 手动RTMP";cameraFailure="";c.startForegroundService(new Intent(c,Relay.Keep.class));String u=relay.start("");inputStatus.setText(u);refresh();msg("已开启接收，请在设备App发起直播");}catch(Exception e){ended();msg("接收启动失败："+e.getMessage());}}
+           void copyInput(int mode){if(!relay.running||relay.inputUrl.isEmpty()){msg("请先开启RTMP接收");return;}String u=relay.inputUrl;int i=u.lastIndexOf('/');String t=mode==1?u.substring(0,i):mode==2?u.substring(i+1):u;((ClipboardManager)c.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RTMP",t));msg("已复制");}
+           void askPhone(boolean front){if(relay.running||c.padActive()){msg("请先停止当前源");return;}pendingFront=front;if(c.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED&&c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)openPhone(front);else phonePermissions.launch(new String[]{android.Manifest.permission.CAMERA,android.Manifest.permission.RECORD_AUDIO});}
+           void openPhone(boolean front){try{if(relay.running||c.padActive()){msg("请先停止当前源");return;}relay.source=front?"手机前置":"手机后置";cameraFailure="";c.startForegroundService(new Intent(c,Relay.Keep.class).putExtra("phone",true));relay.startPhone(front);show(0);msg("正在启动手机镜头，等待预览");}catch(Exception e){ended();msg("手机镜头启动失败："+e.getMessage());}}
+           void networkForm(){''')
+          rep('void qualityControls(LinearLayout l){Spinner res=','''void qualityControls(LinearLayout l){Spinner ratio=options(l,"输出方向",new String[]{"9:16 竖屏","16:9 横屏"},relay.landscape?1:0);Spinner rot=options(l,"输入画面方向",new String[]{"自动（360顺时针90° / 手机传感器）","保持原始方向","顺时针90°","逆时针90°","旋转180°"},relay.rotation);Spinner res=''')
+          rep('new String[]{"540 × 960","720 × 1280"}','new String[]{"540p","720p"}')
+          rep('relay.width=res.getSelectedItemPosition()==0?540:720;','relay.landscape=ratio.getSelectedItemPosition()==1;relay.rotation=rot.getSelectedItemPosition();relay.width=res.getSelectedItemPosition()==0?540:720;resizeCanvas(preview);resizeCanvas(artView);')
+          rep('public String target(String out){try{String in=relay.start(out);','public String target(String out){try{if(relay.running){msg("请先停止当前视频源");return null;}relay.source=out;cameraFailure="";String in=relay.start(out);')
+          rep('public void ended(){relay.stop();artPreview();refresh();msg("相机已断开");}','public void ended(){relay.stop();c.stopService(new Intent(c,Relay.Keep.class));artPreview();refresh();msg("视频源已停止");}')
+          rep('String logs(){return "架构：','String logs(){return "视频源："+relay.source+" / 方向："+relay.rotation+" / 传感器："+relay.phoneAngle+"°\\n大疆最后反馈："+cameraFailure+"\\n架构：')
+          rep('relay.width+"×"+(relay.width*16/9)','(relay.landscape?relay.width*16/9:relay.width)+"×"+(relay.landscape?relay.width:relay.width*16/9)')
+          rep('public void refresh(){status.setText','public void refresh(){if(inputStatus!=null&&inputMode!=0)inputStatus.setText(relay.running?relay.inputUrl+"\\n"+relay.state:"尚未接入");status.setText');save(p)
+          shutil.copy2(Path('PhoneCapture.java'),j/'PhoneCapture.java')
+          print('3.2 source patches applied')
+          PY32
+          python3 unified32.py
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          app=Path('corresponding/osmosis/app')
+          apk=next(Path('base-apk').glob('*.apk'))
+          with zipfile.ZipFile(apk) as z:
+              n='lib/arm64-v8a/libeasyffmpeg.so'
+              d=app/'src/main/jniLibs/arm64-v8a/libeasyffmpeg.so'
+              d.parent.mkdir(parents=True,exist_ok=True)
+              d.write_bytes(z.read(n))
+              for n in z.namelist():
+                  if n.startswith('assets/licenses/') and not n.endswith('/'):
+                      d=app/'src/main'/n
+                      d.parent.mkdir(parents=True,exist_ok=True)
+                      d.write_bytes(z.read(n))
+          PY
+      - name: Build ARM64 APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Unified-3.2.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Unified-3.2.apk
+          unzip -l out/EasyLive-Unified-3.2.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/unified32.yml corresponding/
+          cp unified32.py PhoneCapture.java corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Unified-3.2-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.2
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.2-source
+          path: source-out/
+          if-no-files-found: error
