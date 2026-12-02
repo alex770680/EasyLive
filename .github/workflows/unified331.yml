@@ -1,0 +1,117 @@
+name: Easy Live Unified 3.3.1
+on:
+  push:
+    paths: ['.github/workflows/unified331.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3-source
+          run-id: '46877416167'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Apply performance patch
+        run: |
+          tar xzf base-source/*.tar.gz
+          python3 - <<'PY331'
+          import base64,lzma,hashlib,pathlib
+          payload="""
+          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
+          Wg==
+          """
+          src=lzma.decompress(base64.b64decode(''.join(payload.split())))
+          assert hashlib.sha256(src).hexdigest()=="0993ba6c45665d56a801086d76319d10dd265237dc1614ed267d25e4305421dc"
+          pathlib.Path('optimize331.py').write_bytes(src)
+          PY331
+          python3 optimize331.py
+      - name: Build ARM64 APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Unified-3.3.1.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Unified-3.3.1.apk
+          unzip -l out/EasyLive-Unified-3.3.1.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/unified331.yml optimize331.py corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Unified-3.3.1-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.1
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.1-source
+          path: source-out/
+          if-no-files-found: error
