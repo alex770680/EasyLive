@@ -1,0 +1,100 @@
+name: Easy Live Unified 3.3.2
+on:
+  push:
+    paths: ['.github/workflows/unified332.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.1-source
+          run-id: '46883707175'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Apply reliable transport and timestamps patch
+        run: |
+          tar xzf base-source/*.tar.gz
+          python3 - <<'PY332'
+          import base64,lzma,hashlib,pathlib
+          payload="""
+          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
+          """
+          src=lzma.decompress(base64.b64decode(''.join(payload.split())))
+          assert hashlib.sha256(src).hexdigest()=="992c40060cf67df36fc5c6c8a272639b49bb0c255b04cb7c63f7279916c0a44b"
+          pathlib.Path('transport332.py').write_bytes(src)
+          PY332
+          python3 transport332.py
+      - name: Build ARM64 APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Unified-3.3.2.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Unified-3.3.2.apk
+          unzip -l out/EasyLive-Unified-3.3.2.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/unified332.yml transport332.py corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Unified-3.3.2-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.2
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.2-source
+          path: source-out/
+          if-no-files-found: error
