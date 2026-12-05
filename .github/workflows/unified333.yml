@@ -1,0 +1,175 @@
+name: Easy Live Unified 3.3.3
+on:
+  push:
+    paths: ['.github/workflows/unified333.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.2-source
+          run-id: '46889150941'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Apply weak-network patch
+        run: |
+          tar xzf base-source/*.tar.gz
+          cat > weak333.py <<'PY333'
+          import pathlib,hashlib,base64,lzma,json
+          payload="""
+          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
+          xGf7AgAAAAAEWVo=
+          """
+          payload=''.join(payload.split())
+          assert hashlib.sha256(payload.encode()).hexdigest()=='e75df2bf86ad42e1e79076319b3803968f235ad17463898bb26d487d3584d639'
+          changes=json.loads(lzma.decompress(base64.b64decode(payload)))
+          app=pathlib.Path('corresponding/osmosis/app')
+          for name,c in changes.items():
+              p=app/name
+              old=p.read_text() if c['old'] else ''
+              if c['old']:assert hashlib.sha256(old.encode()).hexdigest()==c['old'],name
+              else:assert not p.exists(),name
+              new=''.join(old[x[0]:x[1]] if isinstance(x,list) else x for x in c['parts'])
+              assert hashlib.sha256(new.encode()).hexdigest()==c['new'],name
+              p.write_text(new)
+          print('Verified 3.3.2 source and applied 3.3.3 weak-network patch')
+          PY333
+          python3 weak333.py
+      - name: Test weak-network policy and TCP synchronization
+        run: |
+          J=corresponding/osmosis/app/src/main/java/dev/konraditurbe/osmosis/ui
+          mkdir -p test-classes
+          cat > PolicyTest.java <<'JAVA'
+          package dev.konraditurbe.osmosis.ui;
+          public class PolicyTest {
+           public static void main(String[] args) throws Exception {
+            WeakNetworkPolicy p=new WeakNetworkPolicy();
+            p.sample(1000,1000000,1000000);
+            for(int i=1;i<=4;i++) p.sample(1000+2000*i,1000000+2000000L*i,1000000+1000000L*i);
+            assert p.catchUp() && p.lagMs==4000 && p.localHealthy;
+            p.reset();p.sample(1000,1000000,1000000);
+            for(int i=1;i<=8;i++) p.sample(1000+2000*i,1000000+1000000L*i,1000000+1000000L*i);
+            assert !p.catchUp() && !p.localHealthy && p.lagMs==0;
+            p.reset();p.sample(1000,1000000,1000000);
+            for(int i=1;i<=20;i++) p.sample(1000+2000*i,1000000+2000000L*i,1000000+1980000L*i);
+            assert !p.catchUp();
+            assert WeakNetworkPolicy.lower(1800)==1200;assert WeakNetworkPolicy.lower(800)==500;assert WeakNetworkPolicy.lower(500)==500;
+            assert WeakNetworkPolicy.retryDelay(1)==1000; assert WeakNetworkPolicy.retryDelay(10)==30000;
+            System.out.println("PASS: slow uplink, slow local encoder, near-real-time, bitrate floor, retry cap");
+           }
+          }
+          JAVA
+          cat > PipeTest.java <<'JAVA'
+          package dev.konraditurbe.osmosis.ui;
+          import java.io.*;import java.net.*;import java.util.*;
+          public class PipeTest {
+           static Socket open(String u)throws Exception{return new Socket("127.0.0.1",Integer.parseInt(u.substring(u.lastIndexOf(':')+1)));}
+           static byte[] packet(int pid,boolean key,int mark){byte[] p=new byte[188];p[0]=0x47;p[1]=(byte)(0x40|(pid>>8));p[2]=(byte)pid;p[3]=0x30;p[4]=1;p[5]=(byte)(key?0x40:0);p[6]=(byte)mark;return p;}
+           static byte[] group(int mark){ByteArrayOutputStream o=new ByteArrayOutputStream();o.writeBytes(packet(0,false,mark));o.writeBytes(packet(4096,false,mark));o.writeBytes(packet(256,true,mark));for(int i=0;i<4;i++)o.writeBytes(packet(256,false,mark));return o.toByteArray();}
+           static void readStart(Socket s,int mark)throws Exception{DataInputStream in=new DataInputStream(s.getInputStream());s.setSoTimeout(2000);byte[] b=new byte[188];for(int i=0;i<3;i++){in.readFully(b);int id=((b[1]&31)<<8)|(b[2]&255);assert id==new int[]{0,4096,256}[i];assert (b[6]&255)==mark;}}
+           public static void main(String[] args)throws Exception{try(ProgramPipe p=new ProgramPipe()){p.start();try(Socket producer=open(p.inputUrl());Socket a=open(p.outputUrl())){Thread.sleep(150);producer.getOutputStream().write(group(11));readStart(a,11);p.disconnectSubscriber();try(Socket b=open(p.outputUrl())){Thread.sleep(150);producer.getOutputStream().write(group(22));readStart(b,22);assert p.backlogMillis()<2000;}}}System.out.println("PASS: disconnect subscriber, preserve producer, reconnect at fresh keyframe (synthetic TS)");}
+          }
+          JAVA
+          javac -d test-classes "$J/WeakNetworkPolicy.java" "$J/ProgramPipe.java" PolicyTest.java PipeTest.java
+          java -ea -cp test-classes dev.konraditurbe.osmosis.ui.PolicyTest
+          java -ea -cp test-classes dev.konraditurbe.osmosis.ui.PipeTest
+      - name: Build ARM64 APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Unified-3.3.3.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Unified-3.3.3.apk
+          unzip -l out/EasyLive-Unified-3.3.3.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/unified333.yml weak333.py PolicyTest.java PipeTest.java corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Unified-3.3.3-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.3
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.3-source
+          path: source-out/
+          if-no-files-found: error
