@@ -1,0 +1,72 @@
+name: Easy Live Unified 3.3.4
+on:
+  push:
+    paths: ['.github/workflows/unified334.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.3-source
+          run-id: '47533961545'
+          github-token: ${{ github.token }}
+          path: base-source
+      - name: Apply verified AV-sync patch
+        run: |
+          echo 'e893b9e77d6421b64fb1f0acbe632de3a08eeb12f70dfa41d5812f4f57e7b520  base-source/EasyLive-Unified-3.3.3-source.tar.gz' | sha256sum -c
+          tar xzf base-source/*.tar.gz
+          python3 - <<'PY334'
+          import hashlib,base64,zlib,json,pathlib
+          payload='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'
+          assert hashlib.sha256(payload.encode()).hexdigest()=='06d331c1c94b224071bd7f74cc82b64304cda1a597d9ae84d117714647a2d13a'
+          data=json.loads(zlib.decompress(base64.b64decode(payload)))
+          pathlib.Path('patch334.py').write_text(data['patch'])
+          pathlib.Path('SyncTest.java').write_text(data['test'])
+          PY334
+          python3 patch334.py
+      - name: Run synchronization and reconnect regression tests
+        run: |
+          J=corresponding/osmosis/app/src/main/java/dev/konraditurbe/osmosis/ui
+          mkdir -p test-classes
+          javac -d test-classes "$J/WeakNetworkPolicy.java" "$J/ProgramPipe.java" "$J/LiveAudio.java" "$J/ProgramClock.java" "$J/TsSync.java" corresponding/PolicyTest.java corresponding/PipeTest.java SyncTest.java
+          for T in PolicyTest PipeTest SyncTest; do
+            java -ea -cp test-classes dev.konraditurbe.osmosis.ui.$T
+          done
+      - name: Build ARM64 APK
+        run: |
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$S" --licenses >/dev/null || true
+          "$S" 'platforms;android-36' 'build-tools;36.0.0'
+          cd corresponding/osmosis
+          bash gradlew assembleDebug --no-daemon
+      - name: Collect APK and source
+        run: |
+          mkdir -p out source-out
+          cp corresponding/osmosis/app/build/outputs/apk/debug/app-debug.apk out/EasyLive-Unified-3.3.4.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify out/EasyLive-Unified-3.3.4.apk
+          unzip -l out/EasyLive-Unified-3.3.4.apk | grep libeasyffmpeg.so
+          cp corresponding/osmosis/LICENSE* out/
+          cp .github/workflows/unified334.yml patch334.py SyncTest.java corresponding/
+          rm -rf corresponding/osmosis/.gradle corresponding/osmosis/app/build corresponding/osmosis/build
+          tar czf source-out/EasyLive-Unified-3.3.4-source.tar.gz corresponding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.4
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyLive-Unified-3.3.4-source
+          path: source-out/
+          if-no-files-found: error
